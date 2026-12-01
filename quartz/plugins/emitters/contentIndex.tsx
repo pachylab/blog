@@ -53,7 +53,7 @@ function generateSiteMap(cfg: GlobalConfiguration, idx: ContentIndexMap): string
   const base = cfg.baseUrl ?? ""
   const createURLEntry = (slug: SimpleSlug, content: ContentDetails): string => `<url>
     <loc>https://${joinSegments(base, encodeURI(slug))}</loc>
-    ${content.date && `<lastmod>${content.date.toISOString()}</lastmod>`}
+    ${content.date ? `<lastmod>${content.date.toISOString()}</lastmod>` : ""}
   </url>`
   const urls = Array.from(idx)
     .map(([slug, content]) => createURLEntry(simplifySlug(slug), content))
@@ -113,12 +113,15 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
       const publishedLinks = new Set(content.map(([_tree, file]) => simplifySlug(file.data.slug!)))
       for (const [tree, file] of content) {
         const slug = file.data.slug!
-        const date = getDate(ctx.cfg.configuration, file.data) ?? new Date()
+        const isGenerated = stagedContentOrigin(file.data.relativePath)?.kind === "category"
+        const date = isGenerated
+          ? undefined
+          : (getDate(ctx.cfg.configuration, file.data) ?? new Date())
         const category = categoryOf(file.data)
         const type = documentType(file.data)
         const configuredTitle = categoryAtSlug(slug)?.name
         const originalTitle = file.data.frontmatter?.title
-        if (stagedContentOrigin(file.data.relativePath)?.kind === "category") {
+        if (isGenerated) {
           if (!category) continue
           generated.add(slug)
         }

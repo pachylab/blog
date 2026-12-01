@@ -15,14 +15,12 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
-import { dump, JSON_SCHEMA } from "js-yaml"
 import { readContentMarkdown } from "../content/frontmatter.mjs"
 import { toHtml } from "hast-util-to-html"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import remarkRehype from "remark-rehype"
 import { unified } from "unified"
-import { visit } from "unist-util-visit"
 
 import {
   parseRegistry,
@@ -31,10 +29,23 @@ import {
   categoryForFile,
   isCategoryVisible,
 } from "../content/registry.mjs"
-import { editableMetadata, researchTemplates, legacyDocumentId } from "../content/metadata.mjs"
+import {
+  editableMetadata,
+  researchTemplates,
+  legacyDocumentId,
+  MetadataIssue,
+} from "../content/metadata.mjs"
+import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
 import { collectContent } from "../content/collect.mjs"
-import { requireWritableSource, notePath, validNote, publicNoteUrl } from "../web/content.mjs"
-import { formatContentMarkdown } from "../content-format.mjs"
+import {
+  CmsError,
+  prepareNoteFile,
+  requireWritableSource,
+  notePath,
+  validNote,
+  publicNoteUrl,
+} from "../web/content.mjs"
+import { ContentIssue, validateAuthorMarkdown } from "../content/validate.mjs"
 
 const exec = promisify(execFile)
 const root = await realpath(process.cwd())
@@ -124,9 +135,14 @@ async function getNote(key) {
     const file = path.join(directory, key.slug + ".md")
     if (!(await lstat(file)).isFile())
       throw new RequestError(409, "일반 Markdown 파일만 사용할 수 있습니다.")
-    const raw = await readFile(file, "utf8")
-    const { data, content: body } = readContentMarkdown(raw)
-    return { key, raw, data, body, rev: hash(raw), file }
+    const bytes = await readFile(file)
+    let parsed
+    try {
+      parsed = readContentMarkdown(bytes)
+    } catch {
+      throw new RequestError(422, key.path + " — UTF-8 인코딩과 YAML 메타데이터를 확인하세요.")
+    }
+    return { key, data: parsed.data, body: parsed.content, rev: hash(bytes), file }
   } catch (error) {
     if (error.code === "ENOENT") return null
     throw error
@@ -185,28 +201,10 @@ function requireRevision(note, revision) {
   }
 }
 
-function validateMarkdown(markdown) {
-  visit(renderer.parse(markdown), (node) => {
-    if (node.type === "html")
-      throw new RequestError(400, "게시글에는 raw HTML 대신 Markdown을 사용하세요.")
-    if (!("url" in node)) return
-    const protocol = node.url
-      .trim()
-      .match(/^([a-z][a-z0-9+.-]*):/i)?.[1]
-      .toLowerCase()
-    if (protocol && !["http", "https", "mailto"].includes(protocol)) {
-      throw new RequestError(400, "링크에는 상대 주소, HTTP(S) 또는 메일 주소를 사용하세요.")
-    }
-  })
-}
-
 async function saveNote(input, registry) {
   const key = identity(input, registry, true)
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
     throw new RequestError(400, "제목은 1~160자로 입력하세요.")
-  }
-  if (typeof input.markdown !== "string" || Buffer.byteLength(input.markdown) > 250_000) {
-    throw new RequestError(400, "Markdown은 250 KB까지 저장할 수 있습니다.")
   }
   if (
     !Array.isArray(input.tags) ||
@@ -214,7 +212,6 @@ async function saveNote(input, registry) {
     input.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.length > 48)
   )
     throw new RequestError(400, "태그는 각각 48자, 최대 20개까지 입력하세요.")
-  validateMarkdown(input.markdown)
   const previous = await getNote(key)
   if (input.path && !previous) throw new RequestError(404, "편집할 글을 찾을 수 없습니다.")
   requireRevision(previous, input.revision)
@@ -228,7 +225,8 @@ async function saveNote(input, registry) {
       date: today,
     })
   } catch (error) {
-    throw new RequestError(400, error.message)
+    if (!(error instanceof MetadataIssue)) throw error
+    throw new RequestError(400, key.path + " — " + error.message)
   }
   const categoryId = input.categoryId ?? (!previous ? input.category : undefined)
   if (categoryId !== undefined) {
@@ -238,9 +236,7 @@ async function saveNote(input, registry) {
     requireWritableSource(registry, category.path + "/document.md")
     data.categoryId = category.id
   }
-  const raw = await formatContentMarkdown(
-    "---\n" + dump(data, { schema: JSON_SCHEMA }) + "---\n" + input.markdown,
-  )
+  const raw = prepareNoteFile(data, input.markdown, key.path)
   const directory = await checkedDirectory(key.parts, true)
   const file = path.join(directory, key.slug + ".md")
   const temp = path.join(directory, "." + randomBytes(12).toString("hex") + ".tmp")
@@ -250,16 +246,7 @@ async function saveNote(input, registry) {
   } finally {
     await rm(temp, { force: true })
   }
-  return noteJson({ key, data, body: readContentMarkdown(raw).content, rev: hash(raw) }, registry)
-}
-
-function imageType(bytes) {
-  if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "png"
-  if (bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) return "jpg"
-  if (["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6))) return "gif"
-  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP")
-    return "webp"
-  throw new RequestError(400, "PNG, JPEG, GIF 또는 WebP 파일을 선택하세요.")
+  return noteJson({ key, data, body: input.markdown, rev: hash(raw) }, registry)
 }
 
 async function upload(input, registry) {
@@ -270,7 +257,8 @@ async function upload(input, registry) {
   const bytes = Buffer.from(input.bytes, "base64")
   if (bytes.length > 5 * 1024 * 1024)
     throw new RequestError(413, "이미지는 5 MiB까지 첨부할 수 있습니다.")
-  const file = hash(bytes).slice(0, 32) + "." + imageType(bytes)
+  const file = hash(bytes).slice(0, 32) + "." + detectImageExtension(bytes)
+  checkAttachment(["content", ...key.parts, "media", key.slug, file].join("/"), bytes)
   const directory = await checkedDirectory([...key.parts, "media", key.slug], true)
   const targetFile = path.join(directory, file)
   try {
@@ -308,7 +296,7 @@ async function preview(input, registry) {
     if (!stat.isFile() || totalBytes + stat.size > 8 * 1024 * 1024) continue
     const bytes = await readFile(asset)
     totalBytes += bytes.length
-    const type = imageType(bytes)
+    const type = detectImageExtension(bytes)
     const mime = type === "jpg" ? "jpeg" : type
     markup = markup.replaceAll(
       "(" + url + ")",
@@ -322,12 +310,7 @@ async function commitNote(input, registry) {
   const note = await getNote(identity(input, registry, true))
   if (!note) throw new RequestError(404, "먼저 글을 저장하세요.")
   requireRevision(note, input.revision)
-  if ((await formatContentMarkdown(note.raw)) !== note.raw) {
-    throw new RequestError(
-      422,
-      "콘텐츠 검증에 실패했습니다. 글을 저장해 Markdown 서식을 적용한 뒤 발행하세요.",
-    )
-  }
+  validateAuthorMarkdown(note.body, { file: note.key.path })
   if ((await git("diff", "--cached", "--name-only")).stdout.trim()) {
     throw new RequestError(409, "스테이징된 변경을 먼저 처리하세요.")
   }
@@ -382,7 +365,7 @@ async function commitNote(input, registry) {
       const builtNote = await lstat(path.join(publicDir, html))
       if (!builtNote.isFile()) throw new Error("Missing build output.")
     } catch (error) {
-      if (error instanceof RequestError) throw error
+      if (error instanceof RequestError || error instanceof ContentIssue) throw error
       throw new RequestError(
         422,
         "Quartz 빌드에 실패했거나 글이 출력되지 않았습니다. 로컬에 저장한 글은 유지됩니다.",
@@ -535,12 +518,18 @@ async function route(req, res) {
 await assertCheckout()
 createServer((req, res) => {
   route(req, res).catch((error) => {
+    const known =
+      error instanceof RequestError || error instanceof ContentIssue || error instanceof CmsError
     if (!res.headersSent)
-      send(res, error.status ?? 500, {
-        error: error.status ? error.message : "편집기 오류가 발생했습니다.",
+      send(res, known ? error.status : 500, {
+        error: known ? error.message : "편집기 오류가 발생했습니다.",
+        ...(error instanceof CmsError && error.issue ? { issue: error.issue } : {}),
+        ...(error instanceof ContentIssue
+          ? { issue: { file: error.file, line: error.line, rule: error.rule } }
+          : {}),
       })
     else res.end()
-    if (!error.status) console.error(error.message)
+    if (!known) console.error(error.message)
   })
 }).listen(port, "127.0.0.1", () => {
   console.log("Pachylab editor " + origin)

@@ -13,7 +13,6 @@ import { ReplaceFunction, findAndReplace as mdastFindReplace } from "mdast-util-
 import rehypeRaw from "rehype-raw"
 import { SKIP, visit } from "unist-util-visit"
 import path from "path"
-import { splitAnchor } from "../../util/path"
 import { JSResource, CSSResource } from "../../util/resources"
 // @ts-ignore
 import calloutScript from "../../components/scripts/callout.inline"
@@ -22,7 +21,15 @@ import checkboxScript from "../../components/scripts/checkbox.inline"
 // @ts-ignore
 import mermaidScript from "../../components/scripts/mermaid.inline"
 import mermaidStyle from "../../components/styles/mermaid.inline.scss"
-import { FilePath, pathToRoot, slugTag, slugifyFilePath } from "../../util/path"
+import {
+  FilePath,
+  FullSlug,
+  pathToRoot,
+  simplifySlug,
+  slugTag,
+  slugifyFilePath,
+  splitAnchor,
+} from "../../util/path"
 import { toHast } from "mdast-util-to-hast"
 import { toHtml } from "hast-util-to-html"
 import { capitalize } from "../../util/lang"
@@ -242,11 +249,20 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                 const fp = rawFp?.trim() ?? ""
                 const anchor = rawHeader?.trim() ?? ""
                 const alias: string | undefined = rawAlias?.slice(1).trim()
+                const [linkPath] = fp.split("?", 1)
+                const query = fp.slice(linkPath.length)
+                let decodedPath = linkPath
+                try {
+                  decodedPath = decodeURI(linkPath)
+                } catch {
+                  // Keep invalid encodings unmatched instead of aborting the page.
+                }
+                const slug = slugifyFilePath(decodedPath as FilePath)
 
                 // embed cases
                 if (value.startsWith("!")) {
-                  const ext: string = path.extname(fp).toLowerCase()
-                  const url = slugifyFilePath(fp as FilePath)
+                  const ext: string = path.extname(decodedPath).toLowerCase()
+                  const url = slug + query + anchor
                   if (!webResource(fp) || !webResource(url)) return SKIP
                   if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp"].includes(ext)) {
                     const match = wikilinkImageEmbedRegex.exec(alias ?? "")
@@ -277,7 +293,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                       "blockquote",
                       {
                         className: ["transclude"],
-                        dataUrl: url,
+                        dataUrl: slug,
                         dataBlock: anchor,
                         dataEmbedAlias: alias,
                       },
@@ -285,8 +301,8 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                         {
                           type: "element",
                           tagName: "a",
-                          properties: { href: url + anchor, className: ["transclude-inner"] },
-                          children: [{ type: "text", value: "Transclude of " + url + anchor }],
+                          properties: { href: url, className: ["transclude-inner"] },
+                          children: [{ type: "text", value: "Transclude of " + url }],
                         },
                       ],
                     )
@@ -296,18 +312,30 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                 }
 
                 // treat as broken link if slug not in ctx.allSlugs
-                if (opts.disableBrokenWikilinks) {
-                  const slug = slugifyFilePath(fp as FilePath)
-                  const exists = ctx.allSlugs && ctx.allSlugs.includes(slug)
-                  if (!exists) {
+                let resolved = fp
+                if (opts.disableBrokenWikilinks && !ctx.allSlugs.includes(slug)) {
+                  const folder = (slug ? slug + "/index" : "index") as FullSlug
+                  const short = slug.includes("/")
+                    ? []
+                    : ctx.allSlugs.filter(
+                        (candidate) =>
+                          simplifySlug(candidate).replace(/\/$/, "").split("/").at(-1) === slug,
+                      )
+                  const target = ctx.allSlugs.includes(folder)
+                    ? folder
+                    : short.length === 1
+                      ? short[0]
+                      : null
+                  if (!target) {
                     return elementHtml("a", { className: ["internal", "broken"] }, [
                       { type: "text", value: alias ?? fp },
                     ])
                   }
+                  resolved = "/" + target + query
                 }
 
                 // internal link
-                const url = fp + anchor
+                const url = resolved + anchor
                 if (!webResource(url)) return SKIP
 
                 return {

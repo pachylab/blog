@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { fixtureRegistry } from "./helpers/content-registry.mjs"
 import {
-  registry,
   parseRegistry,
   categoryForFile,
   sourceForFile,
@@ -17,7 +17,7 @@ import {
 } from "../tools/content/metadata.mjs"
 
 test("a single approved repository can mount two distinct sources independently of navigation", () => {
-  const config = structuredClone(registry)
+  const config = fixtureRegistry()
   config.sources.push({
     ...config.sources[0],
     id: "lab-notes",
@@ -74,7 +74,7 @@ test("registry rejects unknown targets, cycles, duplicate routes and disallowed 
     (r) => (r.categories[0].name = r.categories[1].name),
   ]
   for (const mutate of invalid) {
-    const copy = structuredClone(registry)
+    const copy = fixtureRegistry()
     mutate(copy)
     assert.throws(() => parseRegistry(copy))
   }
@@ -87,7 +87,7 @@ test("registry rejects unknown targets, cycles, duplicate routes and disallowed 
     "content/samples/n.md",
     "api/admin.js",
   ])
-    assert.equal(sourceForFile(registry, file), null)
+    assert.equal(sourceForFile(fixtureRegistry(), file), null)
 })
 test("typed writing templates and metadata round-trip unknown fields and permanent identity", () => {
   for (const type of documentTypes) {
@@ -146,4 +146,18 @@ test("typed writing templates and metadata round-trip unknown fields and permane
   assert.equal(created.type, "technical-note")
   assert.ok(created.contentId)
   assert.doesNotThrow(() => validateMetadata({ title: "기존 문서" }))
+})
+
+test("frontmatter uses the configured data parser and preserves Markdown body bytes", async () => {
+  const { readContentMarkdown } = await import("../tools/content/frontmatter.mjs")
+  const body = "\r\n---\r\n\r\n한 줄  \r\nnext\r\n"
+  const { content, data } = readContentMarkdown(
+    Buffer.from("---\r\ntitle: 기록\r\ndate: 2026-01-01\r\nextensions: [a, b]\r\n---\r\n" + body),
+  )
+  assert.deepEqual(data, { title: "기록", date: "2026-01-01", extensions: ["a", "b"] })
+  assert.equal(content, body)
+  assert.deepEqual(readContentMarkdown("# Markdown"), { data: {}, content: "# Markdown" })
+  assert.throws(() => readContentMarkdown("---other\nfield: value\n---\n"))
+  assert.throws(() => readContentMarkdown("---\ndraft: true\n"))
+  assert.throws(() => readContentMarkdown("---\n- list\n---\n"))
 })

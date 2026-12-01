@@ -1,3 +1,4 @@
+import { fixtureRegistry, fixtureRegistryBlob } from "./helpers/content-registry.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
@@ -21,7 +22,7 @@ const reviewRef = "codex/publish/" + "f".repeat(64)
 const file = "content/physical-ai/review-note.md"
 const page = productionTarget.blogOrigin + "/blog/physical-ai/review-note"
 const png =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBZsAAAAASUVORK5CYII="
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
 const env = {
   PACHYLAB_GITHUB_APP_CLIENT_ID: "mock-id",
   PACHYLAB_GITHUB_APP_CLIENT_SECRET: "mock-secret",
@@ -154,8 +155,9 @@ test("production records one content commit and retries a PR request without mov
     branch: "main",
     repository: "example/other",
   }
-  const image = attachment({ ...note, bytes: png })
+  const image = attachment({ ...note, bytes: png }, fixtureRegistry())
   note.markdown = "## Review\n\n![attachment](" + image.relative + ")"
+  const registry = fixtureRegistryBlob()
   let savedRef
   let savedPull
   let failures = 1
@@ -169,7 +171,8 @@ test("production records one content commit and retries a PR request without mov
     if (path === gitRoot + "/git/commits/" + head) return { tree: { sha: tree } }
     if (path === gitRoot + "/git/commits/" + proposed)
       return { tree: { sha: merged }, parents: [{ sha: head }] }
-    if (path.startsWith(gitRoot + "/git/trees/" + tree)) return { tree: [] }
+    if (path.startsWith(gitRoot + "/git/trees/" + tree)) return { tree: [registry.entry] }
+    if (path === gitRoot + "/git/blobs/" + registry.entry.sha) return registry.blob
     if (path === gitRoot + "/git/blobs")
       return { sha: createHash("sha1").update(data.content).digest("hex") }
     if (path === gitRoot + "/git/trees") {
@@ -272,12 +275,15 @@ test("Pages status uses the merged SHA and requires the actual article to be ser
 test("CMS rejects incomplete image files and unsafe tag path components before any Git request", async () => {
   assert.throws(
     () =>
-      attachment({
-        category: "physical-ai",
-        slug: "review-note",
-        bytes: Buffer.from(png, "base64").subarray(0, 23).toString("base64"),
-      }),
-    { status: 400 },
+      attachment(
+        {
+          category: "physical-ai",
+          slug: "review-note",
+          bytes: Buffer.from(png, "base64").subarray(0, 23).toString("base64"),
+        },
+        fixtureRegistry(),
+      ),
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
   )
   await assert.rejects(
     publish(() => assert.fail("No Git request expected"), {
@@ -287,6 +293,6 @@ test("CMS rejects incomplete image files and unsafe tag path components before a
       markdown: "Draft",
       tags: ["robotics/../draft"],
     }),
-    { status: 400 },
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
   )
 })

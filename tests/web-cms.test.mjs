@@ -1,8 +1,11 @@
 import { publication } from "../tools/web/publication.mjs"
 import { previewTarget } from "../tools/web/targets.mjs"
+import { fixtureRegistry, fixtureRegistryBlob } from "./helpers/content-registry.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
+import { readContentMarkdown } from "../tools/content/frontmatter.mjs"
+import { articleBody, checkPublishedTree } from "./helpers/quartz-fixture.mjs"
 import { createAdmin } from "../api/admin.js"
 import { attachment, preview, publish, repositoryId } from "../tools/web/content.mjs"
 
@@ -11,7 +14,7 @@ const SHA_A = "a".repeat(40)
 const SHA_B = "b".repeat(40)
 const SHA_C = "c".repeat(40)
 const png =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBZsAAAAASUVORK5CYII="
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
 const root = "/repos/pachylab/blog"
 const user = { id: 262262308, login: "pachylab" }
 const env = {
@@ -300,51 +303,65 @@ test("OAuth exchange failures expose only fixed reasons and do not issue a sessi
   assert.equal(warning.mock.callCount(), failures.length)
 })
 
-test("publish uses one Git commit for Markdown and referenced attachments and refuses stale edits", async () => {
-  const file = "content/wiki/security/pwn/index.md"
+test("CMS rejects an image with damaged bytes before creating the Git tree", () => {
+  const damaged = Buffer.from(png, "base64")
+  damaged[41] ^= 1
+  assert.throws(
+    () =>
+      attachment(
+        { path: "content/physical-ai/test.md", bytes: damaged.toString("base64") },
+        fixtureRegistry(),
+      ),
+    (error) => error.status === 400 && error.issue.rule === "attachment-format",
+  )
+})
+
+test("CMS stores the exact Markdown body and referenced image and renders them in Quartz", async (t) => {
+  const file = "content/physical-ai/test.md"
   const note = {
     path: file,
     revision: SHA_B,
     title: "Edited note",
     tags: ["robotics"],
-    markdown: "## Test\n\n$E=mc^2$\n",
     images: [png],
   }
-  const asset = attachment({ path: file, bytes: png })
-  note.markdown += "\n![](" + asset.relative + ")\n"
+  const registry = fixtureRegistryBlob()
+  const asset = attachment({ path: file, bytes: png }, fixtureRegistry())
+  note.markdown = articleBody(asset.relative, "\r\n")
   let writes = 0
+  const blobs = new Map()
+  const files = new Map()
   const fake = async (path, method = "GET", data) => {
     if (method !== "GET") writes++
     if (path === root + "/git/ref/heads/codex/mvp") return { object: { sha: SHA_A } }
     if (path === root + "/git/commits/" + SHA_A) return { tree: { sha: SHA_C } }
     if (path === root + "/git/trees/" + SHA_C + "?recursive=1") {
       return {
-        tree: [{ path: file, type: "blob", mode: "100644", sha: SHA_B, size: 104 }],
+        tree: [registry.entry, { path: file, type: "blob", mode: "100644", sha: SHA_B, size: 104 }],
         truncated: false,
       }
     }
+    if (path === root + "/git/blobs/" + registry.entry.sha) return registry.blob
     if (path === root + "/git/blobs/" + SHA_B)
       return {
         encoding: "base64",
         content: Buffer.from(
-          "---\ntitle: Old\nlisting: true\ncreated: 2026-01-01\n---\n\nOld body\n",
+          "---\ntitle: Old\nlisting: true\ncustom:\n  calibration: '002'\ncreated: 2026-01-01\n---\n\nOld body\n",
         ).toString("base64"),
       }
     if (path === root + "/git/blobs" && method === "POST") {
       const raw = Buffer.from(data.content, "base64")
-      if (data.content !== png) {
-        assert.match(raw.toString(), /listing: true/)
-        assert.match(raw.toString(), /title: Edited note/)
-        assert.match(raw.toString(), /E=mc\^2/)
-      }
-      return { sha: createHash("sha1").update(raw).digest("hex") }
+      const sha = createHash("sha1").update(raw).digest("hex")
+      blobs.set(sha, raw)
+      return { sha }
     }
     if (path === root + "/git/trees" && method === "POST") {
       assert.equal(data.base_tree, SHA_C)
       assert.deepEqual(
         data.tree.map((entry) => entry.path),
-        ["content/wiki/security/pwn/media/index/" + asset.relative.split("/").at(-1), file],
+        ["content/physical-ai/media/test/" + asset.relative.split("/").at(-1), file],
       )
+      for (const entry of data.tree) files.set(entry.path, blobs.get(entry.sha))
       return { sha: "d".repeat(40) }
     }
     if (path === root + "/git/commits" && method === "POST") {
@@ -357,12 +374,25 @@ test("publish uses one Git commit for Markdown and referenced attachments and re
     }
     throw new Error("Unexpected request " + method + " " + path)
   }
-  assert.equal((await publish(fake, note)).route, "/blog/wiki/security/pwn/")
+  assert.equal((await publish(fake, note)).route, "/blog/physical-ai/test")
   assert.equal(writes, 5)
+  const raw = files.get(file).toString("utf8")
+  const { data, content } = readContentMarkdown(raw)
+  assert.equal(content, note.markdown)
+  assert.equal(data.title, note.title)
+  assert.deepEqual(data.tags, note.tags)
+  assert.equal(data.listing, true)
+  assert.deepEqual(data.custom, { calibration: "002" })
+  assert.equal(new Date(data.created).toISOString().slice(0, 10), "2026-01-01")
+  await checkPublishedTree(t, files, file, Buffer.from(png, "base64"))
   await assert.rejects(publish(fake, { ...note, revision: SHA_C }), { status: 409 })
   await assert.rejects(publish(fake, { ...note, path: ".github/workflows/deploy.yaml" }), {
     status: 400,
   })
+  await assert.rejects(
+    publish(fake, { ...note, markdown: "## 문서\n\n[링크](ftp://example.com/source)" }),
+    (error) => error.status === 400 && error.issue?.line === 3 && error.issue?.file === file,
+  )
   assert.equal(writes, 5)
 })
 
@@ -397,12 +427,16 @@ test("publication waits for Actions, the exact deployed revision and actual HTML
 
 test("preview renders code, KaTeX, and locally attached image bytes", async () => {
   const note = { category: "physical-ai", slug: "sensor", images: [png] }
-  const image = attachment({ ...note, bytes: png })
-  const result = await preview({
-    ...note,
-    markdown:
-      "## Sensor\n\n$E=mc^2$\n\n~~~js\nconst gain = 2\n~~~\n\n![sensor](" + image.relative + ")",
-  })
+  const image = attachment({ ...note, bytes: png }, fixtureRegistry())
+  const result = await preview(
+    {
+      ...note,
+      markdown:
+        "## Sensor\n\n$E=mc^2$\n\n~~~js\nconst gain = 2\n~~~\n\n![sensor](" + image.relative + ")",
+    },
+    previewTarget,
+    fixtureRegistry(),
+  )
   assert.match(result.html, /class="language-js"/)
   assert.match(result.html, /class="katex"/)
   assert.match(result.html, /data:image\/png;base64,/)

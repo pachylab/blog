@@ -1,28 +1,28 @@
 # 작업 원장
 
-기준은 2026-12-01 KST다. W01 개발 기준은 `301446fcf941411212d9e0337a2659486e277938`, W02 문서 브랜치의 원본은 `9988efdf1d148abdbd646fba61db5a6bd8d43685`, 운영 `v4` 기준은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.
+검증 기록은 2026-12-02 KST까지 반영한다. W01 개발 기준은 `301446fcf941411212d9e0337a2659486e277938`, W02 문서 브랜치의 원본은 `9988efdf1d148abdbd646fba61db5a6bd8d43685`, 운영 `v4` 기준은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.
 
-상태는 PASS(검사 통과), FAIL(실패), USER_CONFIRMED(사용자 확인), PARTIAL(일부 확인), READY_FOR_REVIEW(검토 후보), BLOCKED(선행 조건 부족), NOT_RUN(미실행)으로 기록한다. 이전 원장과 G0 증거는 [보존 기록](docs/archive/phase-0/README.md)에 있다.
+상태는 PASS(검사 통과), FAIL(실패), USER_CONFIRMED(사용자 확인), PARTIAL(일부 확인), READY_FOR_REVIEW(검토 후보), USER_ACTION_REQUIRED(실제 관리자 또는 소유자 조치 필요), BLOCKED(선행 조건 부족), NOT_RUN(미실행)으로 기록한다. 이전 원장과 G0 증거는 [보존 기록](docs/archive/phase-0/README.md)에 있다.
 
-| ID                  | 상태                 | 범위 및 증거                                                                                                                       |
-| ------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| W00 / G0            | PARTIAL / 미충족     | 기존 판정 유지. 신규 Cloud 환경·원본 대조·이전 목적지 등 미확인                                                                    |
-| W01 / MVP-WEB-01~05 | PASS (기준 SHA 범위) | [Actions 실행](https://github.com/pachylab/blog/actions/runs/46650850625): 96/96, Pages 및 Preview 빌드, 배포와 원격 Chromium 검사 |
-| MVP-WEB-06 / W03-A  | USER_CONFIRMED       | 사용자가 Preview 관리자 로그인을 확인했다.                                                                                         |
-| MVP-WEB-07 / W03-B  | BLOCKED / NOT_RUN    | 작업 환경에 실제 관리자 세션이 없어 글 작성·이미지 첨부·미리보기·GitHub 저장을 실행하지 않았다.                                    |
-| W03-C               | BLOCKED / NOT_RUN    | 실계정 글의 첫 저장 SHA와 실제 자동 배포·본문·이미지 검증은 B 이후 실행한다.                                                       |
-| W03-D               | BLOCKED / NOT_RUN    | 같은 글의 수정과 두 번째 SHA 배포는 C 이후 실행한다. 실계정 동시 편집 충돌은 승인된 격리 자료에서 검증한다.                        |
-| W03-E               | BLOCKED / NOT_RUN    | 실제 세션의 로그아웃은 미실행이다. 비인증 쓰기 401은 별도의 자동 검사 대상이다.                                                    |
-| MVP-WEB-08 / W08    | BLOCKED              | 운영 승인 및 보호 규칙·Production CMS 설정 필요                                                                                    |
-| W02-A               | PASS (정적 대조)     | [기준 감사](docs/verification/W02-AUDIT.md)                                                                                        |
-| W02-B               | PASS                 | 문서 책임과 호환 진입점을 정리했고 원문 스냅샷 12개를 대조했다.                                                                    |
-| W02-C               | PASS (명세)          | 현행 분류와 W04 목표를 구분했다. [콘텐츠 분류](docs/specifications/CONTENT_TAXONOMY.md)                                            |
-| W02-D               | PASS (명세)          | 두 편집기의 경로, 첨부, 메타데이터 규칙을 대조했다. [스키마](docs/specifications/CONTENT_SCHEMA.md)                                |
-| W02-E               | PASS (보존 및 명세)  | 기존 콘텐츠 18개와 두 빌드의 18개 URL을 확인했다. [URL 이전 계획](docs/specifications/CONTENT_MIGRATION.md)                        |
-| W02-F               | PASS                 | 단계별 게이트와 실계정 증거 기준을 정리했다. [로드맵](docs/planning/ROADMAP.md), [출시 기준](docs/planning/RELEASE_CRITERIA.md)    |
-| G2                  | PASS                 | 통합 커밋의 로컬 검사, 원격 3개 작업, 실제 Preview SHA 확인 완료                                                                   |
-| W04                 | BLOCKED / NOT_RUN    | G2와 W03 통과 후 공통 분류 레지스트리와 스키마를 구현한다.                                                                         |
-| W05~W07             | NOT_RUN              | W04 이후 디자인, 콘텐츠 기능, 품질 감사를 진행한다.                                                                                |
+| ID                  | 상태                        | 범위 및 증거                                                                                                                                       |
+| ------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| W00 / G0            | PARTIAL / 미충족            | 기존 판정 유지. 신규 Cloud 환경·원본 대조·이전 목적지 등 미확인                                                                                    |
+| W01 / MVP-WEB-01~05 | PASS (기준 SHA 범위)        | [Actions 실행](https://github.com/pachylab/blog/actions/runs/46650850625): 96/96, Pages 및 Preview 빌드, 배포와 원격 Chromium 검사                 |
+| MVP-WEB-06 / W03-A  | USER_CONFIRMED              | 사용자가 Preview 관리자 로그인을 확인했다.                                                                                                         |
+| MVP-WEB-07 / W03-B  | USER_CONFIRMED / PASS (Git) | 실제 관리자가 글 작성·JPG 첨부·GitHub 저장 성공을 확인했다. 단일 커밋에서 두 파일을 대조했다. 편집기 내 미리보기 육안 확인은 USER_ACTION_REQUIRED. |
+| W03-C               | FAIL (첫 실발행)            | 첫 저장의 포맷 검사 실패와 후속 단계 생략을 확인했다. 아래 W03 복구 기록에서 후속 커밋을 추적한다.                                                 |
+| W03-D               | USER_ACTION_REQUIRED        | 실제 관리자가 같은 글을 다시 열어 수정·재발행한 뒤 발행 SHA와 공개 본문을 대조한다.                                                                |
+| W03-E               | USER_ACTION_REQUIRED        | 실제 세션 로그아웃 및 세션 종료 확인. 비인증 요청은 별도 자동 검사.                                                                                |
+| MVP-WEB-08 / W08    | BLOCKED                     | 운영 승인 및 보호 규칙·Production CMS 설정 필요                                                                                                    |
+| W02-A               | PASS (정적 대조)            | [기준 감사](docs/verification/W02-AUDIT.md)                                                                                                        |
+| W02-B               | PASS                        | 문서 책임과 호환 진입점을 정리했고 원문 스냅샷 12개를 대조했다.                                                                                    |
+| W02-C               | PASS (명세)                 | 현행 분류와 W04 목표를 구분했다. [콘텐츠 분류](docs/specifications/CONTENT_TAXONOMY.md)                                                            |
+| W02-D               | PASS (명세)                 | 두 편집기의 경로, 첨부, 메타데이터 규칙을 대조했다. [스키마](docs/specifications/CONTENT_SCHEMA.md)                                                |
+| W02-E               | PASS (보존 및 명세)         | 기존 콘텐츠 18개와 두 빌드의 18개 URL을 확인했다. [URL 이전 계획](docs/specifications/CONTENT_MIGRATION.md)                                        |
+| W02-F               | PASS                        | 단계별 게이트와 실계정 증거 기준을 정리했다. [로드맵](docs/planning/ROADMAP.md), [출시 기준](docs/planning/RELEASE_CRITERIA.md)                    |
+| G2                  | PASS                        | 통합 커밋의 로컬 검사, 원격 3개 작업, 실제 Preview SHA 확인 완료                                                                                   |
+| W04-A~E             | 진행 중                     | G2 이후 콘텐츠 접근·소스 레지스트리 → 분류·메타데이터 → 관리자 → 공개 탐색 → 파일·URL 보존. W03 실계정 확인은 독립 개발과 병행한다.                |
+| W05~W07             | NOT_RUN (최종 게이트)       | W04와 통합 후 디자인·연구 기능·독립 감사·회귀를 검증한다. W08 후보 검증과 운영 승인은 구분한다. W09 실제 외부 저장소 연동은 후속 범위다.           |
 
 ## G2 초기 검사
 
@@ -54,3 +54,26 @@
 실제 관리자가 W03-B~E를 수행할 순서와 공유할 증거는 [W03 절차](docs/verification/RELEASE_CHECKLIST.md#w03--preview-실계정)에 있다. 협업 환경에서 확인한 Preview 세션 응답은 HTTP 200, `enabled: true`, `authorized: false`였다. 첫 글 발행과 같은 글 수정의 전체 SHA 두 개, Actions 실행 링크, 공개 글·이미지 주소, 로그아웃 결과를 수집한다.
 
 각 구현 완료 시 정확한 commit, 실행 URL 및 종료 결과를 이 원장에 추가한다. 이 문서에 증거 없는 자동 합격을 기록하지 않는다.
+
+## W03 실제 첫 저장과 Preview 복구
+
+사용자 커밋 `8d38093a4e0e94b9e2fbf47f71421dd399b25ef2`에 `content/physical-ai/test.md`와 76,685바이트 JPG가 함께 저장됐다. 원본 Markdown SHA-256은 `cc99a0c716b92ed78b7729484b362a77b4cbc8d8d8f015752dbe59e9803574f2`, JPG SHA-256은 `aa9fde302693b1252a23c76b52e6358b9d0b49b6a19b51a1314a90c020d3be7d`다. [사용자 커밋](https://github.com/pachylab/blog/commit/8d38093a4e0e94b9e2fbf47f71421dd399b25ef2)
+
+Actions에서 `npm ci`는 성공했고 `npm run check`는 Prettier가 그 글의 공백을 지적해 종료 코드 1이었다. 이후 테스트, 두 빌드, 배포, 원격 브라우저 작업은 SKIPPED였다. 독립적으로 원본을 빌드하니 Quartz가 본문의 `./media/test/…jpg`를 잘못된 `../media/test/…jpg`로 렌더링했다. 원본 파일 경로, 이미지와 Git 이력을 보존하며 두 결함을 함께 복구한다. [실패 단계](https://github.com/pachylab/blog/actions/runs/46668865341/job/142718241420)
+
+복구 후보의 로컬 검사에서 Node 22.16.0/npm 10.9.2로 `npm ci`, `npm run check`, `npm test`(97/97), `npm run web:pages`, `npm run web:build`가 모두 종료 코드 0이었다. CMS가 생성한 Git 트리 바이트를 격리된 Quartz에서 빌드했고, 로컬 편집기의 저장·재열기와 이미지 응답 경로를 확인했다. 실제 게시글 HTML의 이미지 주소는 `./media/test/aa9fde302693b1252a23c76b52e6358b.jpg`로 복구됐으며 산출물과 원본 JPG의 전체 SHA-256이 일치했다. 실제 계정으로 수정본을 저장하고 로그아웃하는 단계는 사용자 확인 대상이다.
+
+### W03 첫 복구와 실계정 재발행 회귀
+
+첫 복구 커밋 `cf96f35f69d330658b8f84b7fce076bd93751890`에서 Actions 세 작업이 성공했다. Vercel Preview `dpl_5reVEXkQ8P68HVmAFWwg31muuH1s`의 버전 표식이 같은 SHA였다. 원격 Chromium이 사용자 글과 이미지를 열었고 JPEG 전체 해시는 첫 저장과 같았다. 19개 사이트맵 경로 HTTP 200, 미인증 쓰기 401, 요청 실패·콘솔/페이지 오류 각 0건이었다. [복구 실행](https://github.com/pachylab/blog/actions/runs/46671921686) · [원격 브라우저](https://github.com/pachylab/blog/actions/runs/46671921686/job/142731040465)
+
+**W03 재발행 FAIL / 사용자 확인.** 같은 Preview에서 실제 관리자가 재발행했을 때 “자동 서식이 본문 구조나 내용을 바꿉니다”라는 HTTP 422가 발생했다. 사용자의 미저장 본문은 수집하지 않았다. 고정 커밋에서 한 줄씩 쓴 두 한국어 문장과 영어 문장 두 줄로 같은 오류를 독립 재현했다. 저장 과정의 Prettier가 일반 줄바꿈을 공백으로 바꾸고 AST 비교가 저장을 거부했다.
+
+후속 후보는 작성한 본문을 입력 그대로 저장한다. 서버가 YAML과 본문을 별도로 다루고, `npm run check:markdown`이 작성 콘텐츠의 구조·안전성·참조를 검증한다. 개발 코드·관리 문서의 Prettier와 타입 검사를 유지한다. 첫 커밋의 글 전체 바이트 및 JPG를 복원했다. 실제 관리자의 수정·재발행과 로그아웃은 USER_ACTION_REQUIRED이며 다른 단계는 독립 검증한다.
+
+### W04–W08 출시 후보 이력
+
+- `63dd457b9e0f94148da68189341ef3f76019f273`은 W04~W06 개발 체크포인트다. 단일 저장소의 소스·분류·상위 관계와 저장 위치를 레지스트리로 통합했다. 소스와 카테고리 추가, 이름·순서·상위 변경, 논리적 문서 이동은 확인과 리비전 검사를 거쳐 Git에 저장된다. W09의 실제 저장소 분리는 후속 단계다.
+- W04-E는 W02의 기존 경로 18개와 원본 blob, 실제 W03 글·이미지, 옛 `wiki/security/` 주소를 기준으로 검사한다. Projects는 빈 분류 페이지를 제공한다. About의 기존 미해결 위키 참조 6개는 원문과 과거 증거를 보존한다.
+- W05·W06은 격리 Chromium에서 360·390·768·1024·1440px, 밝은·어두운 테마, 키보드 탐색, 장문 표·코드 복사·수식·Mermaid, 상대 Wiki와 Backlinks, 시리즈 0→1, 자료 출처를 확인했다. 인증된 모의 GitHub에서 카테고리 편집·이동·오래된 탭 충돌·일괄 문서 이동을 검증했다.
+- W07 독립 검토를 거쳐 참조 중인 첨부와 별칭 삭제 차단, 비공개 초안의 공개 Git 저장 차단, 허용 YAML 파서 고정, 중복 문서 ID 및 숨김 상위 분류 쓰기 차단, 상대 이미지·Wiki·쿼리·앵커 보존을 보강했다. G0의 종전 판정 및 운영 승인 절차는 별도로 관리한다.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { dump, JSON_SCHEMA } from "js-yaml"
+import { posix } from "node:path"
 import { visit } from "unist-util-visit"
 import {
   documentTypes,
@@ -18,6 +18,7 @@ import {
 import { CmsError, safeSha } from "./cms-error.mjs"
 import {
   assertNoteRoutes,
+  metadataValidationError,
   prepareNoteFile,
   publicNoteAliases,
   publicNoteUrl,
@@ -259,9 +260,21 @@ function linkKey(value) {
 
 async function noIncomingLinks(store, state, path, route, aliases) {
   const knownRoutes = [route, ...aliases].map(linkKey)
-  const fileKeys = [path.slice("content/".length), path.split("/").at(-1)].map(linkKey)
-  const ownedMedia = "/media/" + linkKey(path.split("/").at(-1)) + "/"
+  const fileKeys = [
+    path,
+    path.slice("content/".length),
+    posix.basename(path),
+    ...knownRoutes.map((value) => value.replace(/^\/blog\//, "")),
+  ].map(linkKey)
   const origins = [previewTarget.blogOrigin, productionTarget.blogOrigin]
+  const ownedSlug = posix.basename(path, ".md")
+  const ownedPhysical = linkKey(posix.join(posix.dirname(path), "media", ownedSlug)) + "/"
+  const originalRoute = publicNoteUrl(state.registry, path)
+  const ownedMounted = [route, originalRoute].map(
+    (address) =>
+      linkKey(new URL("./media/" + encodeURIComponent(ownedSlug), origins[1] + address).pathname) +
+      "/",
+  )
   for (const other of listEditablePaths(state.entries)) {
     if (other.path === path) continue
     const { content, data } = await readNote(store, other, { includeDrafts: true })
@@ -273,25 +286,34 @@ async function noIncomingLinks(store, state, path, route, aliases) {
       if (typeof node.url === "string") candidates.push(node.url)
     })
     for (const link of candidates) {
-      const reference = linkKey(link)
-      if (("/" + reference).includes(ownedMedia)) {
+      const plain = link.split(/[?#]/, 1)[0]
+      const reference = linkKey(plain)
+      const isLocalPath = !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(link)
+      const relativePaths = isLocalPath
+        ? [
+            linkKey(posix.join(posix.dirname(other.path), plain)),
+            linkKey(posix.join("content", plain)),
+          ]
+        : []
+      const resolved = URL.canParse(link, base) ? new URL(link, base) : null
+      const localRoute =
+        resolved && origins.includes(resolved.origin) ? linkKey(resolved.pathname) : null
+      if (
+        relativePaths.some((candidate) => candidate.startsWith(ownedPhysical)) ||
+        (localRoute && ownedMounted.some((prefix) => localRoute.startsWith(prefix)))
+      ) {
         throw new CmsError(
           409,
           "다른 문서에서 이 글의 첨부를 참조하고 있어 삭제할 수 없습니다. " + other.path,
         )
       }
-      if (!/^(?:[a-z]+:|\/\/)/i.test(link) && fileKeys.includes(reference)) {
+      if ((isLocalPath && fileKeys.includes(reference)) || relativePaths.includes(linkKey(path))) {
         throw new CmsError(
           409,
           "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
         )
       }
-      const resolved = URL.canParse(link, base) ? new URL(link, base) : null
-      if (
-        resolved &&
-        origins.includes(resolved.origin) &&
-        knownRoutes.includes(linkKey(resolved.pathname))
-      ) {
+      if (localRoute && knownRoutes.includes(localRoute)) {
         throw new CmsError(
           409,
           "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
@@ -351,11 +373,9 @@ export async function changeDocument(api, input, target, operation) {
       try {
         validateMetadata(data)
       } catch (error) {
-        throw new CmsError(422, error.message)
+        throw metadataValidationError(error, path, 422)
       }
-      raw = await prepareNoteFile(
-        "---\n" + dump(data, { schema: JSON_SCHEMA }) + "---\n" + note.content,
-      )
+      raw = prepareNoteFile(data, note.content, path)
     } else {
       await noIncomingLinks(
         store,

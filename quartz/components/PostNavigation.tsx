@@ -22,7 +22,7 @@ const seriesOf = (file: QuartzPluginData) => {
 }
 const seriesOrder = (file: QuartzPluginData) => {
   const value = file.frontmatter?.seriesOrder
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : Number.MAX_SAFE_INTEGER
 }

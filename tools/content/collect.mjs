@@ -5,8 +5,12 @@ import matter from "gray-matter"
 import { visit } from "unist-util-visit"
 import { parser } from "../web/markdown.mjs"
 import { repository, repositoryId } from "../web/targets.mjs"
+import { archiveDateKey } from "./archive-dates.mjs"
+import { checkAttachment, checkAttachmentSize, imageExtension } from "./attachments.mjs"
 import { readContentMarkdown } from "./frontmatter.mjs"
-import { validateMetadata } from "./metadata.mjs"
+import { MetadataIssue, validateMetadata } from "./metadata.mjs"
+import { checkReferences } from "./references.mjs"
+import { ContentIssue, maxDocumentBytes, validateAuthorMarkdown } from "./validate.mjs"
 import {
   categoryForFile,
   publicationPath,
@@ -16,7 +20,6 @@ import {
 } from "./registry.mjs"
 
 const excluded = new Set(["private", "templates", "meta", "_drafts", "samples", "malware-samples"])
-const attachment = /\.(?:png|jpe?g|gif|webp|avif|ico|pdf|mp3|ogg|wav|mp4|webm)$/i
 const ownedMedia = /(?:^|\/)media\/([^/]+)\//
 const rendererPaths =
   /^(?:404(?:\/|$)|static(?:\/|$)|tags(?:\/|$)|favicon\.ico$|sitemap\.xml$|index\.xml$|build-version\.json$)/
@@ -76,7 +79,7 @@ async function readEntries(root, config) {
       for (const name of (await readdir(location)).sort()) {
         if (!hiddenName(name)) await visit(path + "/" + name)
       }
-    } else if (info?.isFile() && (path.endsWith(".md") || attachment.test(path))) {
+    } else if (info?.isFile() && (path.endsWith(".md") || imageExtension.test(path))) {
       entries.set(path, { source, info, path })
     }
   }
@@ -155,7 +158,11 @@ function linkCandidates(path) {
 
 // Explicit dot paths are relative to the note. For ambiguous bare paths,
 // preserve Quartz's existing site-root route or alias.
-function projectedLink(url, item, published, publicFiles) {
+function projectedLink(url, item, published, publicFiles, adjacent = false) {
+  if (/^\/blog(?:[/?#]|$)/.test(url)) {
+    const unmounted = url.slice("/blog".length)
+    return unmounted.startsWith("/") ? unmounted : "/" + unmounted
+  }
   if (/^(?:[a-z][a-z0-9+.-]*:|\/|#|\?)/i.test(url)) return url
   const [path] = url.split(/[?#]/, 1)
   if (!path) return url
@@ -178,7 +185,7 @@ function projectedLink(url, item, published, publicFiles) {
   const target = legacyTarget ?? resolveTarget(physicalDirectory)
   if (!target) return url
   const stagedNeighbor = posix.join(posix.dirname(item.publishedPath), relativePath)
-  if (explicit && linkCandidates(stagedNeighbor).includes(target)) return url
+  if (adjacent && explicit && linkCandidates(stagedNeighbor).includes(target)) return url
   return "/" + target.split("/").map(encodeURIComponent).join("/") + url.slice(path.length)
 }
 
@@ -191,7 +198,13 @@ function projectLinks(item, published, publicFiles) {
     if (start === undefined || end === undefined) return
     const text = content.slice(start, end)
     if (typeof node.url === "string" && ["image", "link", "definition"].includes(node.type)) {
-      const replacement = projectedLink(node.url, item, published, publicFiles)
+      const replacement = projectedLink(
+        node.url,
+        item,
+        published,
+        publicFiles,
+        node.type === "image",
+      )
       if (replacement === node.url) return
       const separator = node.type === "definition" ? "]:" : "]("
       const urlStart = text.indexOf(node.url, text.indexOf(separator) + separator.length)
@@ -220,6 +233,7 @@ export async function collectContent({
   output,
   registry = defaultRegistry,
   revision,
+  archiveDates,
 }) {
   const config = validateRegistry(registry)
   root = await realpath(root)
@@ -240,20 +254,43 @@ export async function collectContent({
   const notes = new Map()
   const byContentId = new Map()
   for (const entry of candidates.filter(({ path }) => path.endsWith(".md"))) {
+    if (entry.info.size > maxDocumentBytes) {
+      throw new ContentIssue(
+        "size",
+        "문서 전체 크기는 250,000바이트까지입니다. 긴 글은 나누어 저장하세요.",
+        { file: entry.path, status: 413 },
+      )
+    }
     const bytes = await readFile(join(root, entry.path))
+    if (bytes.length > maxDocumentBytes) {
+      throw new ContentIssue(
+        "size",
+        "문서 전체 크기는 250,000바이트까지입니다. 긴 글은 나누어 저장하세요.",
+        { file: entry.path, status: 413 },
+      )
+    }
     let note
     try {
-      const { data, content } = readContentMarkdown(bytes)
+      const { data, content } = readContentMarkdown(bytes, { file: entry.path })
       const legacyDraft = data.draft === "true" || data.draft === "false"
       const metadata = legacyDraft ? { ...data, draft: data.draft === "true" } : data
+      const original = bytes.toString("utf8")
       note = {
         ...entry,
         bytes,
         data: validateMetadata(metadata, { legacy: true }),
         content,
+        lineOffset: original.slice(0, original.length - content.length).split("\n").length - 1,
       }
     } catch (error) {
-      throw new Error("Invalid Markdown metadata: " + entry.path, { cause: error })
+      if (error instanceof ContentIssue) throw error
+      throw new ContentIssue(
+        error instanceof MetadataIssue ? "metadata:" + error.field : "frontmatter",
+        error instanceof MetadataIssue
+          ? error.message
+          : "UTF-8 YAML 메타데이터와 구분선을 확인하세요.",
+        { file: entry.path },
+      )
     }
     const { contentId } = note.data
     if (contentId) {
@@ -263,6 +300,7 @@ export async function collectContent({
       }
       byContentId.set(contentId, entry.path)
     }
+    validateAuthorMarkdown(note.content, { file: entry.path, lineOffset: note.lineOffset })
     notes.set(entry.path, note)
   }
   const hiddenFolders = [...notes.values()]
@@ -287,7 +325,7 @@ export async function collectContent({
     items.push(item)
   }
 
-  for (const entry of candidates.filter(({ path }) => attachment.test(path))) {
+  for (const entry of candidates.filter(({ path }) => imageExtension.test(path))) {
     if (hidden(entry)) continue
     const media = ownedMedia.exec(entry.path)
     let publishedPath = publicationPath(config, entry.path)
@@ -303,12 +341,15 @@ export async function collectContent({
       )
       categoryId = owner.categoryId
     }
+    checkAttachmentSize(entry.path, entry.info.size)
+    const bytes = await readFile(join(root, entry.path))
+    checkAttachment(entry.path, bytes)
     items.push({
       ...entry,
       kind: "attachment",
       publishedPath,
       categoryId,
-      bytes: await readFile(join(root, entry.path)),
+      bytes,
     })
   }
 
@@ -350,8 +391,16 @@ export async function collectContent({
       ...(aliases ?? []).map((alias) => alias + ".md"),
     ]),
   )
+  const bodies = new Map()
   for (const item of documents.values()) {
+    if (archiveDates) {
+      item.archivedModified = archiveDates.get(archiveDateKey(item.path))
+      if (item.archivedModified === undefined) {
+        throw new Error("Archive dates are incomplete for the selected Markdown inputs.")
+      }
+    }
     const body = projectLinks(item, published, publicFiles)
+    bodies.set(item.path, body)
     if (item.data.permalink || item.data.aliases || item.data.alias) {
       const { permalink, alias, aliases: previous, ...data } = item.data
       item.stagedBytes = matter.stringify(
@@ -368,13 +417,17 @@ export async function collectContent({
         : matter.stringify({ content: body }, item.data)
     }
   }
+  checkReferences(items, bodies)
   await mkdir(staging, { recursive: true })
   const files = []
   for (const entry of items.sort((a, b) => a.publishedPath.localeCompare(b.publishedPath, "en"))) {
     const file = join(staging, entry.publishedPath)
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, entry.stagedBytes ?? entry.bytes, { flag: "wx" })
-    if (entry.info) await utimes(file, entry.info.atime, entry.info.mtime)
+    if (entry.info) {
+      const modified = entry.archivedModified ?? entry.info.mtime
+      await utimes(file, entry.info.atime, modified)
+    }
     files.push({
       kind: entry.kind,
       sourceId: entry.source.id,

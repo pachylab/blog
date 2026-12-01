@@ -1,50 +1,30 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
-import { randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createHash, randomBytes } from "node:crypto"
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { readContentMarkdown } from "../tools/content/frontmatter.mjs"
+import { fixtureRegistry } from "./helpers/content-registry.mjs"
+import { addReferencePages, articleBody, installQuartzFixture } from "./helpers/quartz-fixture.mjs"
 
 test("local editor gates writes, checks revisions, and keeps content after build failure", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "pachylab-editor-test-"))
   t.after(() => rm(root, { recursive: true, force: true }))
   execFileSync("git", ["init", "--quiet", "-b", "codex/mvp"], { cwd: root })
-  await mkdir(path.join(root, "content"))
+  await addReferencePages(root)
+  await copyFile(new URL("../.gitattributes", import.meta.url), path.join(root, ".gitattributes"))
+  const git = (...args) => execFileSync("git", args, { cwd: root })
+  git("config", "core.autocrlf", "true")
+  git("config", "user.name", "Fixture")
+  git("config", "user.email", "fixture@example.invalid")
 
   const registryFile = path.join(root, "content-registry.json")
-  const source = {
-    id: "blog",
-    name: "Fixture",
-    description: "",
-    order: 1,
-    enabled: true,
-    repository: "pachylab/blog",
-    repositoryId: 1247492506,
-    branches: { preview: "codex/mvp", production: "v4" },
-    root: "content",
-    urlPrefix: "",
-    access: "edit",
-    publish: true,
-  }
-  const registry = {
-    version: 1,
-    sources: [source],
-    categories: ["physical-ai", "projects"].map((id) => ({
-      id,
-      name: id,
-      description: "",
-      order: 1,
-      enabled: true,
-      sourceId: "blog",
-      nav: true,
-      parentId: null,
-      path: "content/" + id,
-      urlPath: id,
-    })),
-  }
+  const registry = fixtureRegistry()
+  const source = registry.sources[0]
   registry.sources.push({
     ...source,
     id: "lab",
@@ -70,21 +50,8 @@ test("local editor gates writes, checks revisions, and keeps content after build
     parentId: "physical-ai",
   })
   await writeFile(registryFile, JSON.stringify(registry))
-  execFileSync("git", ["add", "content-registry.json"], { cwd: root })
-  execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "commit",
-      "--quiet",
-      "-m",
-      "Registry fixture",
-    ],
-    { cwd: root },
-  )
+  git("add", ".gitattributes", "content-registry.json")
+  git("commit", "--quiet", "-m", "Registry fixture")
 
   const socket = createServer()
   await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve))
@@ -131,7 +98,7 @@ test("local editor gates writes, checks revisions, and keeps content after build
     slug: "motion-planning",
     title: "Motion Planning",
     tags: ["robotics"],
-    markdown: "# Waypoints",
+    markdown: "",
     revision: null,
   }
   assert.equal((await request("save", note)).status, 401)
@@ -144,16 +111,90 @@ test("local editor gates writes, checks revisions, and keeps content after build
   session = cookie.split(";")[0]
   assert.equal((await request("save", { ...note, slug: "../invalid" })).status, 400)
   assert.equal((await request("save", { ...note, markdown: "<p>Raw markup</p>" })).status, 400)
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg==",
+    "base64",
+  )
+  const corrupted = Buffer.from(png)
+  corrupted[corrupted.length - 5] ^= 1
+  const invalidImage = await request("upload", { ...note, bytes: corrupted.toString("base64") })
+  assert.equal(invalidImage.status, 400)
+  assert.equal((await invalidImage.json()).issue.rule, "attachment-format")
+  const upload = await request("upload", { ...note, bytes: png.toString("base64") })
+  assert.equal(upload.status, 200)
+  const attached = (await upload.json()).markdown.match(/!\[\]\(([^)]+)\)/)[1]
+  const digest = createHash("sha256").update(png).digest("hex")
+  assert.ok(attached.endsWith(digest.slice(0, 32) + ".png"))
+  note.markdown = articleBody(attached, "\r\n")
   const saved = await request("save", note)
   assert.equal(saved.status, 200)
-  const { revision } = await saved.json()
+  const savedNote = await saved.json()
+  const { revision } = savedNote
   assert.equal((await request("save", note)).status, 409)
   assert.equal((await request("commit", { ...note, revision })).status, 422)
-  const file = path.join(root, "content/physical-ai/motion-planning.md")
-  assert.match(await readFile(file, "utf8"), /# Waypoints/)
+  const file = path.join(root, savedNote.path)
+  const raw = await readFile(file, "utf8")
+  assert.equal(readContentMarkdown(raw).content, note.markdown)
   async function get(endpoint) {
     return fetch(origin + "/api/" + endpoint, { headers: { Cookie: session } })
   }
+  const query = "note?" + new URLSearchParams({ path: savedNote.path })
+  const opened = await get(query)
+  assert.equal(opened.status, 200)
+  assert.deepEqual(await opened.json(), savedNote)
+  assert.equal(savedNote.markdown, note.markdown)
+
+  // Exercise a legacy extension retained on the next editor save.
+  await writeFile(file, raw.replace("---\n", "---\ncalibration: '002'\n"))
+  const previous = await (await get(query)).json()
+  const before = await readFile(file)
+  const invalid = await request("save", {
+    ...note,
+    path: previous.path,
+    revision: previous.revision,
+    markdown: "Heading\n\n<aside>Not Markdown</aside>",
+  })
+  assert.equal(invalid.status, 400)
+  assert.deepEqual((await invalid.json()).issue, { file: previous.path, line: 3, rule: "html" })
+  assert.deepEqual(await readFile(file), before)
+  const edited = note.markdown + "\n\n수정한 마지막 줄"
+  const update = await request("save", {
+    ...note,
+    path: savedNote.path,
+    revision: previous.revision,
+    title: "개정 Motion Planning",
+    markdown: edited,
+  })
+  assert.equal(update.status, 200)
+  const changed = await update.json()
+  assert.equal(changed.markdown, edited)
+  assert.equal(changed.metadata.calibration, "002")
+  assert.equal(changed.contentId, savedNote.contentId)
+  assert.deepEqual(await (await get(query)).json(), changed)
+  const after = await readFile(file)
+  assert.equal(readContentMarkdown(after).content, edited)
+  assert.ok(after.subarray(-Buffer.byteLength(edited)).equals(Buffer.from(edited)))
+
+  // The first preflight above failed without a Quartz installation. It left the save and
+  // index intact, so the same revision can be built and committed once Quartz is available.
+  assert.equal(git("diff", "--cached", "--name-only").toString(), "")
+  await installQuartzFixture(root)
+  const published = await request("commit", { path: changed.path, revision: changed.revision })
+  const receipt = await published.json()
+  assert.equal(published.status, 200, receipt.error)
+  assert.equal(git("rev-parse", "HEAD").toString().trim(), receipt.sha)
+  t.diagnostic("Isolated local editor commit " + receipt.sha + ", image SHA-256 " + digest)
+  assert.deepEqual(git("show", receipt.sha + ":" + changed.path), after)
+  const mediaPath = path.posix.join(path.posix.dirname(changed.path), attached)
+  assert.deepEqual(git("show", receipt.sha + ":" + mediaPath), png)
+  assert.deepEqual(
+    git("diff-tree", "--no-commit-id", "--name-only", "-r", receipt.sha)
+      .toString()
+      .trim()
+      .split("\n")
+      .sort(),
+    [changed.path, mediaPath].sort(),
+  )
   const structure = await (await get("structure")).json()
   assert.ok(structure.templates.experiment.body.includes("가설"))
   assert.ok(structure.registry.categories.some((entry) => entry.id === "sensors"))

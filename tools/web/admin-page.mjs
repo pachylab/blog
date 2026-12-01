@@ -67,6 +67,7 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
           </details>
           <details id="structure-panel" hidden>
             <summary>콘텐츠 구조 관리</summary>
+            <p class="muted">숨긴 항목도 공개 GitHub에 남습니다. 비공개 초안은 브라우저에 보관하세요.</p>
             <form id="structure-form" class="compact-fields">
               <label>관리 대상
                 <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>

@@ -29,14 +29,17 @@ export function createGitContentStore(api, target) {
     return { head, tree, entries: new Map(entries.map((entry) => [entry.path, entry])) }
   }
 
-  async function readBlob(entry) {
+  async function readBlobBytes(entry) {
     if (!isRegularFile(entry)) throw new CmsError(404, "Markdown 글을 찾을 수 없습니다.")
     const revision = safeSha(entry.sha)
     const blob = await api(gitRoot + "/git/blobs/" + revision)
     if (blob.encoding !== "base64") throw new CmsError(422, "Markdown 형식을 읽을 수 없습니다.")
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.from(blob.content, "base64"),
-    )
+    return { revision, bytes: Buffer.from(blob.content, "base64") }
+  }
+
+  async function readBlob(entry) {
+    const { revision, bytes } = await readBlobBytes(entry)
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
     return { revision, text }
   }
 
@@ -74,5 +77,5 @@ export function createGitContentStore(api, target) {
     return { sha }
   }
 
-  return { snapshot, readBlob, createBlob, ensureWritable, commit }
+  return { snapshot, readBlob, readBlobBytes, createBlob, ensureWritable, commit }
 }

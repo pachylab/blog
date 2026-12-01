@@ -1,3 +1,4 @@
+import types from "../../tools/content/document-types.json"
 import { categoryForFile, isCategoryVisible, registry } from "../../tools/content/registry.mjs"
 import type { ContentCategory } from "../../tools/content/registry.mjs"
 import { QuartzPluginData } from "../plugins/vfile"
@@ -64,17 +65,7 @@ export function archiveBreadcrumbs(file: QuartzPluginData, pages: QuartzPluginDa
   return route
 }
 
-const typeLabels = new Map([
-  ["concept", "개념"],
-  ["technical-note", "기술 노트"],
-  ["tutorial", "튜토리얼"],
-  ["experiment", "실험"],
-  ["paper-review", "논문 분석"],
-  ["research-note", "연구 노트"],
-  ["writeup", "Writeup"],
-  ["project", "프로젝트"],
-  ["journal", "일지"],
-])
+const typeLabels = new Map(Object.entries(types).map(([id, item]) => [id, item.label]))
 
 export function documentType(file: QuartzPluginData) {
   const type = file.frontmatter?.type

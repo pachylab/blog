@@ -3,6 +3,7 @@ import { build } from "esbuild"
 import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { readArchiveDates } from "../content/archive-dates.mjs"
 import { collectContent } from "../content/collect.mjs"
 import { renderAdminPage } from "./admin-page.mjs"
 import { deploymentTarget, productionTarget } from "./targets.mjs"
@@ -39,12 +40,18 @@ if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
 
 const output = pages ? "public" : "public/blog"
 const host = new URL(target.blogOrigin).host
+const encodedDates = process.env.PACHYLAB_PREVIEW_GIT_DATES
+const archiveDates =
+  !pages && target.mode === "preview" && encodedDates !== undefined
+    ? readArchiveDates(encodedDates, revision)
+    : undefined
 const staging = await mkdtemp(join(tmpdir(), "pachylab-content-"))
 try {
   const directory = join(staging, "input")
   const origins = join(staging, "manifest.json")
   const manifest =
-    JSON.stringify(await collectContent({ output: directory, revision }), null, 2) + "\n"
+    JSON.stringify(await collectContent({ output: directory, revision, archiveDates }), null, 2) +
+    "\n"
   await writeFile(origins, manifest)
   await rm("public", { recursive: true, force: true })
   execFileSync(

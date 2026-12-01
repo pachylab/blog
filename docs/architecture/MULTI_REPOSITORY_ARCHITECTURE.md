@@ -26,7 +26,7 @@ W09는 같은 홈페이지와 관리자에서 여러 저장소를 사용할 때�
 레지스트리 v1은 [content-registry.json](../../content-registry.json)에 Git으로 관리한다. [레지스트리 검증기](../../tools/content/registry.mjs)가 소스와 카테고리를 해석한다.
 
 - 소스에는 `id`, `name`, `description`, `repository`, `repositoryId`, `branches.preview`, `branches.production`, `root`, `urlPrefix`, `order`, `enabled`, `publish`, `access`를 둔다. `access` 값은 `edit` 또는 `read`다.
-- 카테고리에는 `id`, `name`, `description`, `sourceId`, `parentId`, `path`, `urlPath`, `order`, `enabled`, `nav`를 둔다. `path`는 소스에서의 저장 위치, `urlPath`는 공개 경로, `parentId`는 탐색 계층을 나타낸다.
+- 카테고리에는 `id`, `name`, `description`, `sourceId`, `parentId`, `path`, `urlPath`, `order`, `enabled`, `nav`를 둔다. `path`는 저장소 기준 경로, `urlPath`는 사이트 기준 공개 경로, `parentId`는 탐색 계층을 나타낸다.
 - W04-B·C는 기존 파일과 주소를 읽을 수 있는 상태에서 선택적 `contentId`, `categoryId`, `permalink`의 저장과 재편집을 검증한다. 저장 위치를 바꾸는 경우 문서 ID와 공개 경로가 이어지는지 확인한다. [스키마](../specifications/CONTENT_SCHEMA.md)
 
 서버가 환경과 로그인 권한에 맞춰 최종 쓰기 대상을 결정한다. 관리자 입력은 등록된 소스 및 승인된 경로로 제한한다.

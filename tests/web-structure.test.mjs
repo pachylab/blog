@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
-import { registryPath, registry as defaults } from "../tools/content/registry.mjs"
-import { listNotes, openNote, publish } from "../tools/web/content.mjs"
+import { fixtureRegistry } from "./helpers/content-registry.mjs"
+import { readContentMarkdown } from "../tools/content/frontmatter.mjs"
+import { registryPath } from "../tools/content/registry.mjs"
+import { attachment, listNotes, openNote, publish } from "../tools/web/content.mjs"
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
 import { gitRoot, previewTarget } from "../tools/web/targets.mjs"
+
+const defaults = fixtureRegistry()
 
 function fakeGit(config = defaults, documents = {}) {
   const hash = (text) => createHash("sha1").update(text).digest("hex")
@@ -85,6 +89,39 @@ async function apply(git, action, params, ...additional) {
   return action(git.api, { ...input, confirmation }, previewTarget, ...additional)
 }
 
+test("an administrator can retire an empty category without changing other Git snapshots", async () => {
+  const git = fakeGit()
+  const other = fakeGit()
+  const article = {
+    category: "projects",
+    title: "Fixture project",
+    slug: "fixture-project",
+    tags: [],
+    markdown: "Isolated fixture article.",
+  }
+  await apply(git, changeStructure, { kind: "category", operation: "remove", id: "projects" })
+  const writes = git.writes.length
+  await assert.rejects(publish(git.api, article), { status: 400 })
+  assert.equal(git.writes.length, writes)
+  assert.equal((await publish(other.api, article)).route, "/blog/projects/fixture-project")
+})
+
+test("a missing registry stops publication before any Git write", async () => {
+  const git = fakeGit()
+  git.entries.delete(registryPath)
+  await assert.rejects(
+    publish(git.api, {
+      category: "physical-ai",
+      slug: "cannot-save",
+      title: "Fixture",
+      tags: [],
+      markdown: "Must stay local.",
+    }),
+    { status: 503 },
+  )
+  assert.equal(git.writes.length, 0)
+})
+
 test("an approved source and category control new CMS write and public paths", async () => {
   const git = fakeGit()
   await apply(git, changeStructure, {
@@ -156,7 +193,8 @@ test("an approved source and category control new CMS write and public paths", a
 test("logical bulk moves use one commit and preserve URLs, bodies, and identity", async () => {
   const first = "content/physical-ai/first.md"
   const second = "content/wiki/second.md"
-  const body = "## Keep this heading\n\n![Diagram](./diagram.svg)\n"
+  const body =
+    "\r\n\r\n## Keep this heading\r\n\r\n![Diagram](./diagram.svg)  \nKeep this final line"
   const git = fakeGit(defaults, {
     [first]: "---\ntitle: First\ncontentId: stable-first\nlegacyRating: 5\n---\n" + body,
     [second]: "---\ntitle: Second\n---\n" + body,
@@ -169,7 +207,7 @@ test("logical bulk moves use one commit and preserve URLs, bodies, and identity"
     ["/blog/physical-ai/first", "/blog/wiki/second"],
   )
   const text = git.blobs.get(git.entries.get(first).sha)
-  assert.ok(text.endsWith(body))
+  assert.equal(readContentMarkdown(text).content, body)
   assert.match(text, /contentId: stable-first/)
   assert.match(text, /legacyRating: 5/)
   assert.match(text, /categoryId: journal/)
@@ -182,6 +220,21 @@ test("logical bulk moves use one commit and preserve URLs, bodies, and identity"
     ),
     { status: 409 },
   )
+})
+
+test("online editing an existing note preserves its exact byte body and unknown metadata", async () => {
+  const path = "content/physical-ai/existing.md"
+  const body = "\r\n\r\n# 한글 제목\r\n\r\nHard break  \nnext line\r\n\r\nTrailing line"
+  const git = fakeGit(defaults, {
+    [path]: "---\ntitle: Existing\ncustom:\n  trial: '004'\n---\n" + body,
+  })
+  const original = await openNote(git.api, path)
+  assert.equal(original.markdown, body)
+  await publish(git.api, { ...original, title: "Changed title" }, 0, previewTarget)
+  const saved = readContentMarkdown(git.blobs.get(git.entries.get(path).sha))
+  assert.equal(saved.content, body)
+  assert.equal(saved.data.title, "Changed title")
+  assert.deepEqual(saved.data.custom, { trial: "004" })
 })
 
 test("category deletion counts logically assigned drafts and document deletion blocks links", async () => {
@@ -220,13 +273,16 @@ test("deletion protects singular aliases, physical routes and references to owne
   const path = "content/physical-ai/first.md"
   for (const link of [
     "[Old link](/blog/legacy/first#section)",
+    "[[legacy/first#section]]",
     "[Old physical path](/blog/physical-ai/first)",
+    "[Vault-relative path](physical-ai/first#section)",
+    "[Relative path from moved article](../physical-ai/first.md#section)",
     "![Image][shared]\n\n[shared]: /blog/physical-ai/media/first/a.png",
     "![[physical-ai/media/first/a.png]]",
   ]) {
     const git = fakeGit(defaults, {
       [path]: "---\ntitle: First\nalias: legacy/first\npermalink: stable/first\n---\nSample",
-      "content/wiki/links.md": "---\ntitle: Links\n---\n" + link,
+      "content/wiki/links.md": "---\ntitle: Links\npermalink: relocated/deep/links\n---\n" + link,
     })
     await assert.rejects(
       changeDocument(
@@ -239,6 +295,19 @@ test("deletion protects singular aliases, physical routes and references to owne
     )
     assert.equal(git.writes.length, 0)
   }
+})
+
+test("deletion does not block an unrelated article with the same media-owner slug", async () => {
+  const path = "content/physical-ai/first.md"
+  const git = fakeGit(defaults, {
+    [path]: "---\ntitle: First\n---\nSample",
+    "content/wiki/first.md": "---\ntitle: Other first\n---\nAnother note",
+    "content/wiki/links.md":
+      "---\ntitle: Links\n---\n![Sibling](/blog/wiki/media/first/photo.png)\n\n![Remote](https://example.com/blog/physical-ai/media/first/photo.png)",
+  })
+  await apply(git, changeDocument, { path, revision: git.entries.get(path).sha }, "delete")
+  assert.ok(!git.entries.has(path))
+  assert.ok(git.entries.has("content/wiki/first.md"))
 })
 
 test("registry sibling drag reorders atomically and blocks path/alias overlap", async () => {
@@ -307,4 +376,28 @@ test("private drafts never write blobs and recreation receives a new identity", 
   assert.equal(recreated.path, first.path)
   assert.equal(recreated.route, first.route)
   assert.notEqual((await listNotes(git.api))[0].contentId, firstId)
+})
+
+test("an attachment collision rejects the complete batch before uploading any blob", async () => {
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
+  const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+  const input = { category: "physical-ai", slug: "new-article", title: "New article", tags: [] }
+  const first = attachment({ ...input, bytes: png }, defaults).relative
+  const second = attachment({ ...input, bytes: gif }, defaults).relative
+  const git = fakeGit(defaults, { ["content/physical-ai/" + second.slice(2)]: "another file" })
+  await assert.rejects(
+    publish(
+      git.api,
+      {
+        ...input,
+        markdown: "![First](" + first + ")\n\n![Second](" + second + ")",
+        images: [png, gif],
+      },
+      0,
+      previewTarget,
+    ),
+    { status: 409, message: /콘텐츠 검증/ },
+  )
+  assert.deepEqual(git.writes, [])
 })

@@ -8,6 +8,7 @@ let changed = false
 let structure
 let selectedPath
 let selectedCategory
+let loadedMarkdown = ""
 let writable = true
 
 function say(message, error = false) {
@@ -126,6 +127,9 @@ function showNewDestination() {
 }
 
 function note() {
+  const edited = field("markdown").value
+  // A textarea normalizes CRLF even when only the title or metadata changes.
+  const markdown = edited === loadedMarkdown.replace(/\r\n?/g, "\n") ? loadedMarkdown : edited
   return {
     ...key(),
     metadata: metadata(),
@@ -134,7 +138,7 @@ function note() {
       .value.split(",")
       .map((value) => value.trim())
       .filter(Boolean),
-    markdown: field("markdown").value,
+    markdown,
     revision,
   }
 }
@@ -159,7 +163,8 @@ function populate(data) {
   field("slug").value = data?.slug ?? ""
   field("title").value = data?.title ?? ""
   field("tags").value = data?.tags.join(", ") ?? ""
-  field("markdown").value = data?.markdown ?? ""
+  loadedMarkdown = data?.markdown ?? ""
+  field("markdown").value = loadedMarkdown
   revision = data?.revision ?? null
   changed = false
   field("slug").readOnly = Boolean(revision)

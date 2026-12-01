@@ -14,6 +14,7 @@ import {
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
 import { createGitContentStore } from "../tools/web/git-content-store.mjs"
 import { readRegistry } from "../tools/web/registry-state.mjs"
+import { ContentValidationError } from "../tools/web/cms-error.mjs"
 import {
   authorizedSession,
   cookie,
@@ -174,9 +175,13 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         const reason = error instanceof OAuthError ? error.reason : "auth"
         return redirect(res, "/api/admin?login_error=" + reason, cookie(oauthCookie, "", 0))
       }
-      const status = error instanceof CmsError ? error.status : 502
+      const status = error instanceof CmsError ? error.status : 500
       if (status === 401) res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
       return respond(res, status, {
+        ...(error instanceof ContentValidationError && {
+          kind: "contentValidation",
+          ...(error.issue && { issue: error.issue }),
+        }),
         error:
           error instanceof CmsError
             ? error.message

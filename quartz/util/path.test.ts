@@ -148,6 +148,12 @@ describe("transforms", () => {
         ["content/with spaces", "./content/with-spaces"],
         ["content/with spaces/index", "./content/with-spaces/"],
         ["content/with spaces#and Anchor!", "./content/with-spaces#and-anchor"],
+        [
+          "content/archive/index.md?view=compact#Top Section",
+          "./content/archive/?view=compact#top-section",
+        ],
+        ["../media/file.pdf?sig=a%2Bb%3D#page=3", "../media/file.pdf?sig=a%2Bb%3D#page=3"],
+        ["./image.png?download=copy.html", "./image.png?download=copy.html"],
       ],
       path.transformInternalLink,
       (_x: string): _x is string => true,
@@ -204,6 +210,29 @@ describe("link strategies", () => {
     "index",
     "a/test.png",
   ] as FullSlug[]
+
+  test("preserve the query and anchor while resolving internal notes and resources", () => {
+    const current = "e/g/h" as FullSlug
+    const query = "?download=yes&sig=a%2Bb%3D"
+    assert.strictEqual(
+      path.transformLink(current, "test.png" + query + "#crop", { strategy: "shortest", allSlugs }),
+      "../../a/test.png" + query + "#crop",
+    )
+    assert.strictEqual(
+      path.transformLink(current, "a/b/index.md?view=all#Heading", {
+        strategy: "absolute",
+        allSlugs,
+      }),
+      "../../a/b/?view=all#heading",
+    )
+    assert.strictEqual(
+      path.transformLink(current, "./media/photo.png" + query + "#crop", {
+        strategy: "relative",
+        allSlugs,
+      }),
+      "./media/photo.png" + query + "#crop",
+    )
+  })
 
   describe("absolute", () => {
     const opts: TransformOptions = {

@@ -1,10 +1,10 @@
 import { CmsError } from "./cms-error.mjs"
-import { parseRegistry, registry, registryPath } from "../content/registry.mjs"
+import { parseRegistry, registryPath } from "../content/registry.mjs"
 
 export async function readRegistry(store) {
   const basis = await store.snapshot()
   const entry = basis.entries.get(registryPath)
-  if (!entry) return { ...basis, registry, revision: null }
+  if (!entry) throw new CmsError(503, "현재 브랜치의 콘텐츠 레지스트리를 찾을 수 없습니다.")
   const blob = await store.readBlob(entry)
   try {
     return { ...basis, registry: parseRegistry(blob.text), revision: blob.revision }

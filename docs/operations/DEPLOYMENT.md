@@ -74,7 +74,7 @@
    [GitHub Environments](https://github.com/pachylab/blog/settings/environments)에서도 `pachylab-preview → Environment secrets → Add secret`에 `VERCEL_TOKEN`을 저장할 수 있다. 이 환경의 배포 브랜치를 `codex/mvp`로 제한할 수 있다.
 
 2. 최신 `codex/mvp` SHA의 [Actions 실행](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)에서 **Re-run failed jobs**를 실행한다. `deploy-preview`와 `remote-browser` 성공 및 [공개 SHA](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)를 확인한다.
-3. 토큰 설정 전에는 Actions에 토큰 누락이 표시된다. 같은 SHA의 수동 미리보기를 확인할 수 있으며, CMS는 이를 Actions 자동 배포와 구분한다. 실계정 로그인은 사용자 확인 완료이며 CMS를 통한 실제 저장·자동 배포는 미검증이다.
+3. 토큰 설정 전에는 Actions에 토큰 누락이 표시된다. 같은 SHA의 수동 미리보기를 확인할 수 있으며, CMS는 이를 Actions 자동 배포와 구분한다. 실계정 글과 JPG의 Git 저장, 이후 수정 커밋의 자동 배포·응답 검증을 [작업 원장](../../WORK_LEDGER.md)에 구분해 기록한다.
 
 ## 실패와 롤백
 
@@ -86,4 +86,4 @@
 
 W01에서 `gray-matter`의 중첩 `js-yaml` 의존성을 3.15.2로 갱신했다. 직접 의존성은 4.3.2다. 다른 의존성의 위험과 호출 경로는 감사 시점 증거와 최신 lockfile을 기준으로 검토한다. [감사 기록](../baseline/audit.md)
 
-실제 미리보기의 브라우저 검사는 공개 경로, 탐색과 검색, PC·모바일, 편집기 체험, 미인증 쓰기 거부를 다룬다. 모의 GitHub 검사는 운영 앱 권한, 세션 분리, 브랜치 및 PR 검증, 중복 요청, 빌드·배포 실패와 병합 SHA 추적을 다룬다. Preview GitHub App 로그인은 사용자 확인 상태다. 실제 콘텐츠 요청과 자동 배포, 운영 환경 적용은 승인 및 실사용 검증이 필요하다. G0 판정은 기존 상태를 유지한다.
+실제 미리보기의 브라우저 검사는 공개 경로, 탐색과 검색, PC·모바일, 편집기 체험, 미인증 쓰기 거부를 다룬다. 모의 GitHub 검사는 운영 앱 권한, 세션 분리, 브랜치 및 PR 검증, 중복 요청, 빌드·배포 실패와 병합 SHA 추적을 다룬다. Preview GitHub App 로그인은 사용자 확인 상태다. 개발 Preview의 실발행 증거와 실계정 재수정·로그아웃 상태는 원장을 따른다. 운영 적용에는 소유자 승인과 별도 실사용 검증이 필요하다. G0 판정은 기존 상태를 유지한다.

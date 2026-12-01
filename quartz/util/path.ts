@@ -35,9 +35,10 @@ export function isSimpleSlug(s: string): s is SimpleSlug {
 /** Can be found on `href`s but can also be constructed for client-side navigation (e.g. search and graph) */
 export type RelativeURL = SlugLike<"relative">
 export function isRelativeURL(s: string): s is RelativeURL {
+  const name = s.split(/[?#]/, 1)[0]
   const validStart = /^\.{1,2}/.test(s)
-  const validEnding = !endsWith(s, "index")
-  return validStart && validEnding && ![".md", ".html"].includes(getFileExtension(s) ?? "")
+  const validEnding = !endsWith(name, "index")
+  return validStart && validEnding && ![".md", ".html"].includes(getFileExtension(name) ?? "")
 }
 
 export function isAbsoluteURL(s: string): boolean {
@@ -109,7 +110,7 @@ function withLinkQuery(link: string, query: string): RelativeURL {
 
 export function transformInternalLink(link: string): RelativeURL {
   const [reference, query] = splitLinkQuery(link)
-  let [fplike, anchor] = splitAnchor(decodeURI(reference))
+  const [fplike, anchor] = splitAnchor(decodeURI(reference))
 
   const folderPath = isFolderPath(fplike)
   let segments = fplike.split("/").filter((x) => x.length > 0)
@@ -191,7 +192,7 @@ export function resolveRelative(current: FullSlug, target: FullSlug | SimpleSlug
 
 export function splitAnchor(link: string): [string, string] {
   let [fp, anchor] = link.split("#", 2)
-  if (fp.endsWith(".pdf")) {
+  if (fp.split("?", 1)[0].endsWith(".pdf")) {
     return [fp, anchor === undefined ? "" : `#${anchor}`]
   }
   anchor = anchor === undefined ? "" : "#" + slugAnchor(anchor)

@@ -15,9 +15,9 @@ Node.js 22.16.0, npm 10.9.2 기준. 저장소를 체크아웃한 후 실행합�
 npm ci
 npm run check
 npm test
-npm run serve -- --baseDir /blog --port 4174 --wsPort 4175
+npm run web:serve
 ```
 
-로컬 읽기 사이트는 http://localhost:4174/blog/ 에서 확인합니다. 로컬 편집기는 `codex/mvp`에서 `npm run editor`를 실행한 뒤 같은 컴퓨터의 http://127.0.0.1:4173/ 에서 엽니다. 운영과 Preview에서 글을 발행할 때는 [발행 절차](docs/operations/PUBLISHING.md)를 따릅니다.
+레지스트리를 반영한 로컬 읽기 사이트는 http://127.0.0.1:4174/blog/ 에서 확인합니다. 콘텐츠를 수정하면 명령을 다시 실행해 빌드합니다. 로컬 편집기는 `codex/mvp`에서 `npm run editor`를 실행한 뒤 같은 컴퓨터의 http://127.0.0.1:4173/ 에서 엽니다. 운영과 Preview에서 글을 발행할 때는 [발행 절차](docs/operations/PUBLISHING.md)를 따릅니다.
 
 개발 규칙은 [AGENTS.md](AGENTS.md), 결정과 제약은 [PROJECT_MEMORY.md](PROJECT_MEMORY.md), 작업 상태는 [WORK_LEDGER.md](WORK_LEDGER.md), 현행 구현과 후속 명세는 [문서 색인](docs/README.md)에서 확인합니다.

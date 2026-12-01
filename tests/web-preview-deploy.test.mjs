@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { readFile } from "node:fs/promises"
+import { load } from "js-yaml"
 import { publication } from "../tools/web/publication.mjs"
 import { previewTarget, gitRoot } from "../tools/web/targets.mjs"
 import {
@@ -129,10 +131,97 @@ test("the CMS distinguishes missing credentials, a verified manual deploy and an
   assert.equal(await read(), "deploying")
   jobs = [...jobs, { id: 5, name: "deploy-preview", status: "completed", conclusion: "success" }]
   assert.equal(await read(), "published")
-  jobs = [...jobs, { id: 6, name: "remote-browser", status: "completed", conclusion: "failure" }]
+  jobs = [
+    ...jobs,
+    {
+      id: 6,
+      name: "remote-browser",
+      status: "completed",
+      conclusion: "failure",
+      steps: [{ name: "Verify hosted Preview in Chromium", conclusion: "failure" }],
+    },
+  ]
   assert.equal(await read(), "verificationFailed")
   currentSha = previousSha
   assert.equal(await read(), "superseded")
+})
+
+test("Preview failure reports identify the failed step of the saved commit, including older checks", async () => {
+  const workflow = load(
+    await readFile(new URL("../.github/workflows/mvp-verify.yml", import.meta.url), "utf8"),
+  )
+  const verification = workflow.jobs.verify.steps
+  assert.equal(
+    verification.find((step) => step.name === "Validate content registry and documents")?.run,
+    "npm run check:markdown",
+  )
+  assert.ok(!verification.some((step) => step.name === "Check content Markdown formatting"))
+  const success = { status: "completed", conclusion: "success" }
+  for (const [job, step, state, failureStage] of [
+    ["verify", "Install project dependencies", "workflowFailed", "dependencies"],
+    ["verify", "Validate content registry and documents", "workflowFailed", "contentValidation"],
+    ["verify", "Check TypeScript", "workflowFailed", "types"],
+    ["verify", "Check content Markdown formatting", "workflowFailed", "markdownFormat"],
+    ["verify", "Check repository formatting", "workflowFailed", "repositoryFormat"],
+    ["verify", "Run automated tests", "workflowFailed", "tests"],
+    ["verify", "Build Pages candidate", "workflowFailed", "pagesBuild"],
+    ["verify", "Build Quartz preview", "workflowFailed", "previewBuild"],
+    ["verify", "Run npm run check", "workflowFailed", "typesOrFormat"],
+    ["verify", "Checkout", "workflowFailed", "unknown"],
+    ["deploy-preview", "Install Vercel deployment dependencies", "workflowFailed", "dependencies"],
+    ["deploy-preview", "Deploy verified revision to Vercel Preview", "deploymentFailed", "vercel"],
+    ["remote-browser", "Install Chromium", "workflowFailed", "dependencies"],
+    ["remote-browser", "Verify hosted Preview in Chromium", "verificationFailed", "browser"],
+  ]) {
+    if (!["markdownFormat", "typesOrFormat", "unknown"].includes(failureStage)) {
+      assert.ok(
+        workflow.jobs[job].steps.some((action) => action.name === step),
+        "Missing Preview workflow step: " + step,
+      )
+    }
+    const jobs = ["verify", "deploy-preview", "remote-browser"].map((name, id) =>
+      name === job
+        ? {
+            id,
+            name,
+            status: "completed",
+            conclusion: "failure",
+            steps: [
+              { name: "Earlier successful step", conclusion: "success" },
+              { name: step, conclusion: "failure" },
+            ],
+          }
+        : { id, name, ...success },
+    )
+    const request = async (url) => {
+      if (url.includes("/actions/workflows/"))
+        return {
+          workflow_runs: [
+            {
+              id: 17,
+              head_branch: previewTarget.branch,
+              head_sha: sha,
+              status: "completed",
+              conclusion: "failure",
+            },
+          ],
+        }
+      if (url.includes("/actions/runs/17/jobs")) return { jobs }
+      if (url.endsWith("/git/ref/heads/codex/mvp")) return { object: { sha } }
+      assert.fail(url)
+    }
+    const info = await publication(
+      request,
+      { sha, path: "content/physical-ai/test.md" },
+      previewTarget,
+      async () => Response.json({ revision: previousSha }),
+    )
+    assert.deepEqual(
+      info,
+      { state, failureStage, actions: "https://github.com/pachylab/blog/actions/runs/17" },
+      job + " / " + step,
+    )
+  }
 })
 
 test("the staged URL can be checked when the CMS session only accepts the stable hostname", async () => {

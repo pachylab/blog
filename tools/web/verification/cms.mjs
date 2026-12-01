@@ -1,8 +1,11 @@
 import assert from "node:assert/strict"
 import { createHash, randomBytes } from "node:crypto"
+import { mkdir } from "node:fs/promises"
 import { createServer } from "node:http"
+import path from "node:path"
 import serve from "serve-handler"
 import { chromium } from "playwright"
+import { fixtureRegistryBlob } from "../../../tests/helpers/content-registry.mjs"
 import { createAdmin } from "../../../api/admin.js"
 import { repositoryId } from "../content.mjs"
 import { verifyStructure } from "./structure.mjs"
@@ -16,6 +19,11 @@ const target = "/blog/physical-ai/sensors/test-article"
 const fakeToken = "ghu_isolated_mock_token"
 const hash = (value) => createHash("sha1").update(JSON.stringify(value)).digest("hex")
 const json = (value, status = 200) => Response.json(value, { status })
+const failedVerifySteps = {
+  contentValidationFailed: "Validate content registry and documents",
+  markdownFormatFailed: "Check content Markdown formatting",
+  buildFailed: "Build Quartz preview",
+}
 
 const blobs = new Map()
 const trees = new Map()
@@ -150,24 +158,35 @@ async function request(url, options) {
           head_sha: location.searchParams.get("head_sha"),
           head_branch: "codex/mvp",
           status: "completed",
-          conclusion: ["buildFailed", "credentialsRequired", "deploymentFailed"].includes(
-            publication,
-          )
-            ? "failure"
-            : "success",
+          conclusion:
+            Object.hasOwn(failedVerifySteps, publication) ||
+            ["credentialsRequired", "deploymentFailed"].includes(publication)
+              ? "failure"
+              : "success",
           run_attempt: 1,
         },
       ],
     })
   }
   if (relative === "/actions/runs/101/jobs") {
-    const build = publication === "buildFailed" ? "failure" : "success"
+    const build = Object.hasOwn(failedVerifySteps, publication) ? "failure" : "success"
     const deploy = ["credentialsRequired", "deploymentFailed"].includes(publication)
       ? "failure"
       : "success"
     return json({
       jobs: [
-        { name: "verify", id: 101, status: "completed", conclusion: build },
+        {
+          name: "verify",
+          id: 101,
+          status: "completed",
+          conclusion: build,
+          steps: [
+            {
+              name: failedVerifySteps[publication] ?? "Build Quartz preview",
+              conclusion: build,
+            },
+          ],
+        },
         {
           name: "deploy-preview",
           id: 102,
@@ -178,6 +197,7 @@ async function request(url, options) {
               name: "Require Vercel preview token",
               conclusion: publication === "credentialsRequired" ? "failure" : "success",
             },
+            { name: "Deploy verified revision to Vercel Preview", conclusion: deploy },
           ],
         },
         { name: "remote-browser", id: 103, status: "completed", conclusion: "success" },
@@ -187,7 +207,9 @@ async function request(url, options) {
   assert.fail("Unexpected mock GitHub API call: " + method + " " + path)
 }
 
-head = commit({ tree: tree([]), parents: [] })
+const registry = fixtureRegistryBlob()
+blobs.set(registry.entry.sha, registry.blob)
+head = commit({ tree: tree([registry.entry]), parents: [] })
 const initialHead = head
 const handler = createAdmin({
   env: {
@@ -199,6 +221,15 @@ const handler = createAdmin({
   request,
 })
 const server = createServer(async (req, res) => {
+  if (req.url.startsWith("/blog/physical-ai/sensors/media/test-article/")) {
+    const asset = trees
+      .get(commits.get(head).tree)
+      .find((item) => "/blog/" + item.path.slice(8) === req.url)
+    if (asset) {
+      res.writeHead(200, { "Content-Type": "image/png" })
+      return res.end(Buffer.from(blobs.get(asset.sha).content, "base64"))
+    }
+  }
   if (new URL(req.url, fakeOrigin).pathname === "/api/admin") {
     req.headers.host = new URL(fakeOrigin).host
     if (req.headers.origin === origin) req.headers.origin = fakeOrigin
@@ -222,10 +253,18 @@ const browser = await chromium.launch({
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
   const page = await context.newPage()
+  const evidence = process.env.PACHYLAB_BROWSER_EVIDENCE
+  if (evidence) await mkdir(evidence, { recursive: true })
   const errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("console", (entry) => {
-    if (entry.type() === "error" && !entry.text().includes("409")) errors.push(entry.text())
+    if (entry.type() !== "error" || entry.text().includes("409")) return
+    if (
+      entry.location().url === origin + "/api/admin?action=publish" &&
+      /\b(400|422)\b/.test(entry.text())
+    )
+      return
+    errors.push(entry.text())
   })
   await page.context().route("**/*", (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue()
@@ -250,9 +289,63 @@ try {
   await page.locator("#slug").fill("test-article")
   await page.locator("#subcategory").fill("sensors")
   await page.locator("#tags").fill("robotics, 센서")
-  await page.locator("#markdown").fill("## 모의 저장\n\n본문 검색용 단서\n")
+  const editor = page.locator("#markdown")
+  await editor.fill(
+    [
+      "모의 저장",
+      "=========",
+      "",
+      "본문 검색용 단서  ",
+      "다음 줄",
+      "",
+      "*   하나",
+      "*   둘",
+      "",
+      "",
+      "| 순서 | 측정값 |",
+      "|---|---|",
+      "| 01 | 0 |",
+      "",
+      "~~~text",
+      "  측정 = 0  ",
+      "~~~",
+      "",
+    ].join("\n"),
+  )
   await setImage(page, "picker")
   await page.frameLocator("#preview").locator("img").waitFor()
+  const authored = await editor.inputValue()
+  const invalid = authored + "\n[보관 파일](ftp://example.org/archive)"
+  const badLine = invalid.split("\n").length
+  await editor.fill(invalid)
+  const validation = page.waitForResponse(
+    (r) => r.url() === origin + "/api/admin?action=publish" && r.request().method() === "POST",
+  )
+  await page.locator("#commit").click()
+  const rejection = await validation
+  assert.ok([400, 422].includes(rejection.status()))
+  const problem = await rejection.json()
+  assert.equal(problem.kind, "contentValidation")
+  assert.equal(problem.issue.file, file)
+  assert.equal(problem.issue.line, badLine)
+  assert.equal(problem.issue.rule, "protocol")
+  assert.ok(problem.error.includes("본문 " + badLine + "행"))
+  await page.locator("#status").getByText(problem.error, { exact: true }).waitFor()
+  assert.equal(await editor.inputValue(), invalid)
+  assert.equal(await page.locator("#remove-images").isVisible(), true)
+  assert.equal(await page.locator("#conflict").isVisible(), false)
+  assert.equal(head, initialHead)
+  if (evidence) {
+    await page.locator("#status").scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(evidence, "admin-content-validation.png") })
+  }
+  await page.reload()
+  await page.waitForFunction(
+    (value) => document.querySelector("#markdown")?.value === value,
+    invalid,
+  )
+  assert.equal(await page.locator("#remove-images").isVisible(), true)
+  await editor.fill(authored)
   await page.locator("#commit").click()
   await page
     .getByText("GitHub에 저장했습니다. 빌드 대기 중입니다.")
@@ -264,10 +357,37 @@ try {
   assert.deepEqual(firstCommit.parents, [initialHead])
   assert.deepEqual(
     trees.get(firstCommit.tree).map((item) => item.path.split("/").slice(0, 4).join("/")),
-    ["content/physical-ai/sensors/media", file],
+    [registry.entry.path, "content/physical-ai/sensors/media", file],
   )
   assert.equal(calls.filter(([method]) => method === "PATCH").length, 1)
 
+  await page.reload()
+  await page.locator("#notes button").filter({ hasText: "글 제목" }).click()
+  await page.waitForFunction(
+    (value) => document.querySelector("#markdown")?.value === value,
+    authored,
+  )
+  const savedImage = page.frameLocator("#preview").locator("img")
+  await savedImage.waitFor()
+  await savedImage.evaluate((image) => image.decode())
+  assert.equal(await savedImage.evaluate((image) => image.naturalWidth), 8)
+  if (evidence) {
+    await editor.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: path.join(evidence, "admin-reopened-markdown.png") })
+  }
+
+  publication = "contentValidationFailed"
+  await page.locator("#check-publication").click()
+  await page.getByText(/GitHub에 저장했습니다. 콘텐츠 검증에 실패했습니다/).waitFor()
+  publication = "markdownFormatFailed"
+  await page.locator("#check-publication").click()
+  await page.getByText(/이전 워크플로의 게시글 Markdown 서식 검사에 실패했습니다/).waitFor()
+  assert.equal(await page.locator("#publish-sha").innerText(), "GitHub 커밋 " + head)
+  assert.equal(
+    await page.locator("#actions-link").getAttribute("href"),
+    "https://github.com/pachylab/blog/actions/runs/101",
+  )
+  assert.equal(await page.locator("#published-link").isVisible(), false)
   publication = "buildFailed"
   await page.locator("#check-publication").click()
   await page.getByText(/빌드에 실패했습니다/).waitFor()
@@ -309,7 +429,7 @@ try {
   await verifyStructure(page, {
     file,
     target,
-    evidence: process.env.PACHYLAB_BROWSER_EVIDENCE,
+    evidence,
     countRefUpdates: () => calls.filter(([method]) => method === "PATCH").length,
   })
   assert.deepEqual(errors, [])

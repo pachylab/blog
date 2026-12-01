@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto"
-import { dump, JSON_SCHEMA } from "js-yaml"
 import { visit } from "unist-util-visit"
-import { formatContentMarkdown } from "../content-format.mjs"
 import { parser, renderMarkdown } from "./markdown.mjs"
 
-import { CmsError, safeSha } from "./cms-error.mjs"
+import { CmsError, ContentValidationError, safeSha } from "./cms-error.mjs"
 import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
 import { previewTarget } from "./targets.mjs"
-import { editableMetadata, legacyDocumentId } from "../content/metadata.mjs"
-import { readContentMarkdown } from "../content/frontmatter.mjs"
+import { editableMetadata, legacyDocumentId, MetadataIssue } from "../content/metadata.mjs"
+import { readContentMarkdown, serializeContentMarkdown } from "../content/frontmatter.mjs"
+import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
+import { ContentIssue, maxDocumentBytes, validateAuthorMarkdown } from "../content/validate.mjs"
 import {
   categoryForFile,
   isCategoryVisible,
@@ -25,15 +25,37 @@ export const maxInput = 4_200_000
 const ignored = new Set(["private", "templates", "meta", "_drafts", "media"])
 const component = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u
 const slug = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
-const maxMarkdown = 250_000
+const maxMarkdown = maxDocumentBytes
 const maxAssets = 2_900_000
 const maxImage = 2_000_000
 
-export async function prepareNoteFile(source) {
-  const formatted = await formatContentMarkdown(source)
-  if (Buffer.byteLength(formatted) > maxMarkdown)
-    throw new CmsError(413, "메타데이터를 포함한 Markdown은 250 KB까지 저장할 수 있습니다.")
-  return formatted
+function asContentError(error) {
+  if (!(error instanceof ContentIssue)) return error
+  const problem = new ContentValidationError(error.status, error.message)
+  problem.issue = { file: error.file, line: error.line, rule: error.rule }
+  return problem
+}
+
+export function prepareNoteFile(data, body, file) {
+  try {
+    validateAuthorMarkdown(body, { file })
+  } catch (error) {
+    throw asContentError(error)
+  }
+  const raw = serializeContentMarkdown(data, body)
+  if (Buffer.byteLength(raw) > maxMarkdown)
+    throw new ContentValidationError(
+      413,
+      file + "의 메타데이터와 본문을 합쳐 250 KB까지 저장할 수 있습니다. 본문을 나누어 저장하세요.",
+    )
+  return raw
+}
+
+export function metadataValidationError(error, file, status = 400) {
+  if (!(error instanceof MetadataIssue)) return error
+  const problem = new ContentValidationError(status, file + " — " + error.message)
+  problem.issue = { file, line: null, rule: "metadata." + error.field.split(" ", 1)[0] }
+  return problem
 }
 
 export function github(token, request = fetch) {
@@ -84,7 +106,7 @@ export function requireWritableSource(registry, path) {
 export function notePath(input, registry) {
   if (input.path) {
     if (!validNote(input.path) || !sourceForFile(registry, input.path)?.enabled)
-      throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
+      throw new ContentValidationError(400, "편집 가능한 Markdown 경로를 선택하세요.")
     return input.path
   }
   const category = registry.categories.find((item) => item.id === input.category)
@@ -95,96 +117,29 @@ export function notePath(input, registry) {
     input.slug.length > 80 ||
     !slug.test(input.slug)
   ) {
-    throw new CmsError(400, "카테고리와 영문 소문자 URL 이름을 확인하세요.")
+    throw new ContentValidationError(400, "카테고리와 영문 소문자 URL 이름을 확인하세요.")
   }
   const subcategory = input.subcategory ?? ""
   if (typeof subcategory !== "string" || subcategory.length > 100) {
-    throw new CmsError(400, "하위 카테고리 경로를 확인하세요.")
+    throw new ContentValidationError(400, "하위 카테고리 경로를 확인하세요.")
   }
   const folders = subcategory ? subcategory.split("/") : []
   if (folders.length > 5 || folders.some((part) => !slug.test(part) || ignored.has(part))) {
-    throw new CmsError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
+    throw new ContentValidationError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
   }
   const path = [category.path, ...folders, input.slug + ".md"].join("/")
-  if (!validNote(path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
+  if (!validNote(path))
+    throw new ContentValidationError(400, "편집 가능한 Markdown 경로를 선택하세요.")
   if (requireWritableSource(registry, path).id !== category.sourceId)
-    throw new CmsError(400, "카테고리 저장 경로가 지정된 소스 안에 있어야 합니다.")
+    throw new ContentValidationError(400, "카테고리 저장 경로가 지정된 소스 안에 있어야 합니다.")
   return path
 }
 
-function markdownBody(value, publishing = false) {
+function previewBody(value) {
   if (typeof value !== "string" || Buffer.byteLength(value) > maxMarkdown) {
-    throw new CmsError(400, "Markdown은 250 KB까지 입력할 수 있습니다.")
-  }
-  if (publishing) {
-    visit(parser.parse(value), (node) => {
-      if (node.type === "html")
-        throw new CmsError(400, "게시글에는 HTML 대신 Markdown을 사용하세요.")
-      if (typeof node.url === "string") {
-        let protocol
-        try {
-          protocol = new URL(node.url, "https://pachylab.github.io/blog/").protocol
-        } catch {
-          // Invalid URLs use the same validation error as unsupported protocols.
-        }
-        if (!["http:", "https:", "mailto:"].includes(protocol)) {
-          throw new CmsError(400, "링크에는 상대 주소, HTTP(S) 또는 이메일 주소를 사용하세요.")
-        }
-      }
-    })
+    throw new ContentValidationError(400, "Markdown은 250 KB까지 입력할 수 있습니다.")
   }
   return value
-}
-
-function pngComplete(data) {
-  if (
-    data.length < 46 ||
-    data.readUInt32BE(8) !== 13 ||
-    data.toString("ascii", 12, 16) !== "IHDR"
-  ) {
-    return false
-  }
-  if (!data.readUInt32BE(16) || !data.readUInt32BE(20)) return false
-  let pixels = false
-  for (let offset = 8; offset + 12 <= data.length; ) {
-    const length = data.readUInt32BE(offset)
-    const end = offset + 12 + length
-    if (end > data.length) return false
-    const kind = data.toString("ascii", offset + 4, offset + 8)
-    if (kind === "IDAT" && length > 0) pixels = true
-    if (kind === "IEND") return length === 0 && end === data.length && pixels
-    offset = end
-  }
-  return false
-}
-
-function imageType(data) {
-  if (data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) && pngComplete(data)) {
-    return ["png", "image/png"]
-  }
-  if (
-    data.length > 8 &&
-    data.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex")) &&
-    data.readUInt16BE(data.length - 2) === 0xffd9
-  )
-    return ["jpg", "image/jpeg"]
-  if (
-    data.length >= 14 &&
-    ["GIF87a", "GIF89a"].includes(data.toString("ascii", 0, 6)) &&
-    data.readUInt16LE(6) &&
-    data.readUInt16LE(8) &&
-    data.at(-1) === 0x3b
-  )
-    return ["gif", "image/gif"]
-  if (
-    data.length >= 20 &&
-    data.toString("ascii", 0, 4) === "RIFF" &&
-    data.readUInt32LE(4) + 8 === data.length &&
-    data.toString("ascii", 8, 12) === "WEBP" &&
-    ["VP8 ", "VP8L", "VP8X"].includes(data.toString("ascii", 12, 16))
-  )
-    return ["webp", "image/webp"]
-  throw new CmsError(400, "완전한 PNG, JPEG, GIF, WebP 이미지 파일을 선택하세요.")
 }
 
 function image(bytes, file) {
@@ -193,13 +148,20 @@ function image(bytes, file) {
     bytes.length > Math.ceil(maxImage / 3) * 4 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(bytes)
   ) {
-    throw new CmsError(400, "2 MB 이하 이미지를 첨부하세요.")
+    throw new ContentValidationError(400, "2 MB 이하 이미지를 첨부하세요.")
   }
   const data = Buffer.from(bytes, "base64")
   if (data.length === 0 || data.length > maxImage || data.toString("base64") !== bytes) {
-    throw new CmsError(400, "이미지 형식이나 크기를 확인하세요.")
+    throw new ContentValidationError(400, "이미지 형식이나 크기를 확인하세요.")
   }
-  const [ext, mime] = imageType(data)
+  let ext
+  try {
+    ext = detectImageExtension(data)
+    checkAttachment("image." + ext, data)
+  } catch (error) {
+    throw asContentError(error)
+  }
+  const mime = "image/" + (ext === "jpg" ? "jpeg" : ext)
   const name = createHash("sha256").update(data).digest("hex").slice(0, 32) + "." + ext
   const [parent, post] = [file.slice(0, file.lastIndexOf("/")), file.split("/").at(-1).slice(0, -3)]
   const relative = "./media/" + encodeURIComponent(post) + "/" + name
@@ -209,7 +171,7 @@ function image(bytes, file) {
 function images(input, file) {
   const values = input.images ?? []
   if (!Array.isArray(values) || values.length > 12)
-    throw new CmsError(400, "첨부 이미지 목록을 확인하세요.")
+    throw new ContentValidationError(400, "첨부 이미지 목록을 확인하세요.")
   const assets = new Map()
   let size = 0
   for (const bytes of values) {
@@ -217,7 +179,7 @@ function images(input, file) {
     if (assets.has(asset.path)) continue
     size += asset.size
     if (size > maxAssets)
-      throw new CmsError(413, "한 번에 추가할 수 있는 이미지 용량은 2.9 MB입니다.")
+      throw new ContentValidationError(413, "한 번에 추가할 수 있는 이미지 용량은 2.9 MB입니다.")
     assets.set(asset.path, asset)
   }
   return [...assets.values()]
@@ -276,7 +238,7 @@ export function routeKey(route) {
 export async function assertNoteRoutes(store, snapshot, path, routes) {
   const keys = routes.map(routeKey)
   if (new Set(keys).size !== keys.length)
-    throw new CmsError(409, "글의 공개 경로와 이전 경로가 겹칩니다.")
+    throw new ContentValidationError(409, "글의 공개 경로와 이전 경로가 겹칩니다.")
   const entries = [...snapshot.entries.values()].filter((entry) => {
     if (!isRegularFile(entry) || entry.path === path || !validNote(entry.path)) return false
     const source = sourceForFile(snapshot.registry, entry.path)
@@ -292,7 +254,10 @@ export async function assertNoteRoutes(store, snapshot, path, routes) {
           ...publicNoteAliases(snapshot.registry, entry.path, data),
         ]
         if (existing.some((route) => keys.includes(routeKey(route))))
-          throw new CmsError(409, "다른 문서가 사용하는 공개 경로입니다. " + entry.path)
+          throw new ContentValidationError(
+            409,
+            "다른 문서가 사용하는 공개 경로입니다. " + entry.path,
+          )
       }),
     )
   }
@@ -310,9 +275,9 @@ export async function readNote(store, entry, { includeDrafts = false } = {}) {
   const { revision, text } = await store.readBlob(entry)
   let data
   try {
-    data = readContentMarkdown(text)
-  } catch {
-    throw new CmsError(422, "Markdown의 YAML 메타데이터를 읽을 수 없습니다.")
+    data = readContentMarkdown(text, { file: entry.path })
+  } catch (error) {
+    throw asContentError(error)
   }
   if (!includeDrafts && (data.data.draft === true || data.data.draft === "true"))
     throw new CmsError(404, "공개 준비 중인 Markdown 글을 찾을 수 없습니다.")
@@ -430,7 +395,7 @@ export async function openNote(api, path, target = previewTarget) {
 }
 
 export async function preview(input, target = previewTarget, registry = defaultRegistry) {
-  const body = markdownBody(input.markdown)
+  const body = previewBody(input.markdown)
   let path
   if (input.path || input.images?.length) {
     path = notePath(input, registry)
@@ -452,9 +417,9 @@ export async function preview(input, target = previewTarget, registry = defaultR
 }
 
 export async function publish(api, input, now = Date.now(), target = previewTarget) {
-  const body = markdownBody(input.markdown, true)
+  const body = input.markdown
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
-    throw new CmsError(400, "제목은 1~160자로 입력하세요.")
+    throw new ContentValidationError(400, "제목은 1~160자로 입력하세요.")
   }
   if (
     !Array.isArray(input.tags) ||
@@ -471,19 +436,17 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
           ),
     )
   ) {
-    throw new CmsError(400, "태그는 글자나 숫자로 시작하고 각 48자, 최대 20개까지 입력하세요.")
+    throw new ContentValidationError(
+      400,
+      "태그는 글자나 숫자로 시작하고 각 48자, 최대 20개까지 입력하세요.",
+    )
   }
-  const references = new Set()
-  visit(parser.parse(body), "image", (node) => {
-    references.add(node.url)
-  })
   const store = createGitContentStore(api, target)
   await store.ensureWritable()
   const snapshot = await readRegistry(store)
   const { entries, head, registry } = snapshot
   const path = notePath(input, registry)
   requireWritableSource(registry, path)
-  const assets = images(input, path).filter((asset) => references.has(asset.relative))
   assertTreeParents(path, entries)
   const entry = entries.get(path)
   if (input.path && !entry) throw new CmsError(404, "편집할 기존 문서를 찾을 수 없습니다.")
@@ -512,14 +475,14 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
       file: path,
     })
   } catch (error) {
-    throw new CmsError(400, error.message)
+    throw metadataValidationError(error, path)
   }
   if (!previous && input.category) data.categoryId = input.category
   const route = publicNoteUrl(registry, path, data)
   const aliases = publicNoteAliases(registry, path, data)
   const previousAliases = previous ? publicNoteAliases(registry, path, previous.data) : []
   if (previousAliases.some((alias) => !aliases.includes(alias)))
-    throw new CmsError(409, "기존 공개 별칭은 삭제할 수 없습니다.")
+    throw new ContentValidationError(409, "기존 공개 별칭은 삭제할 수 없습니다.")
   if (!previous || aliases.length !== previousAliases.length) {
     const routes = [route, ...aliases]
     for (const category of registry.categories) {
@@ -527,25 +490,39 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
         routes.some((value) => routeKey(value) === routeKey("/blog/" + category.urlPath)) &&
         path !== category.path + "/index.md"
       )
-        throw new CmsError(409, "등록된 카테고리가 사용하는 공개 경로입니다.")
+        throw new ContentValidationError(409, "등록된 카테고리가 사용하는 공개 경로입니다.")
     }
     await assertNoteRoutes(store, snapshot, path, routes)
   }
-  const raw = await prepareNoteFile(
-    "---\n" +
-      dump(data, { schema: JSON_SCHEMA }) +
-      "---\n" +
-      (body.endsWith("\n") ? body : body + "\n"),
-  )
-  const files = []
+  const raw = prepareNoteFile(data, body, path)
+  const references = new Set()
+  const imageIdentifiers = new Set()
+  const definitions = new Map()
+  visit(parser.parse(body), (node) => {
+    if (node.type === "image") references.add(node.url)
+    if (node.type === "imageReference") imageIdentifiers.add(node.identifier)
+    if (node.type === "definition" && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, node.url)
+    }
+  })
+  for (const identifier of imageIdentifiers) references.add(definitions.get(identifier))
+  const assets = images(input, path).filter((asset) => references.has(asset.relative))
+  const additions = []
   for (const asset of assets) {
     assertTreeParents(asset.path, entries)
     const current = entries.get(asset.path)
     if (current && !isRegularFile(current))
-      throw new CmsError(409, "이미지 경로에 다른 항목이 있습니다.")
+      throw new ContentValidationError(409, "이미지 경로에 다른 항목이 있습니다.")
+    if (current) {
+      const { bytes } = await store.readBlobBytes(current)
+      if (!bytes.equals(Buffer.from(asset.bytes, "base64")))
+        throw new ContentValidationError(409, "이미지 버전이 일치하지 않습니다.")
+    } else additions.push(asset)
+  }
+  const files = []
+  for (const asset of additions) {
     const sha = await store.createBlob(asset.bytes)
-    if (current && current.sha !== sha) throw new CmsError(409, "이미지 버전이 일치하지 않습니다.")
-    if (!current) files.push({ path: asset.path, mode: "100644", type: "blob", sha })
+    files.push({ path: asset.path, mode: "100644", type: "blob", sha })
   }
   const revision = await store.createBlob(Buffer.from(raw).toString("base64"))
   if (revision !== expectedRevision)

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify, stripVTControlCharacters } from "node:util"
+import { createArchiveDates } from "../../content/archive-dates.mjs"
 import { previewTarget, repository, repositoryId } from "../targets.mjs"
 
 const execFile = promisify(execFileCallback)
@@ -205,7 +206,7 @@ function apiFailure(action, error, secrets) {
   )
 }
 
-async function stageWithProjectApi({ source, sha, token, lookup, secrets }) {
+async function stageWithProjectApi({ source, sha, archiveDates, token, lookup, secrets }) {
   const [{ createDeployment }, { getTransformedRoutes }] = await Promise.all([
     import("@vercel/client"),
     import("@vercel/routing-utils"),
@@ -221,7 +222,12 @@ async function stageWithProjectApi({ source, sha, token, lookup, secrets }) {
       target: "preview",
       autoAssignCustomDomains: false,
       routes: routes ?? [],
-      build: { env: { PACHYLAB_PREVIEW_REVISION: sha } },
+      build: {
+        env: {
+          PACHYLAB_PREVIEW_REVISION: sha,
+          PACHYLAB_PREVIEW_GIT_DATES: archiveDates,
+        },
+      },
       meta: { pachylabRevision: sha, pachylabBranch: previewTarget.branch },
       projectSettings: {
         framework: null,
@@ -334,6 +340,8 @@ async function run() {
       lookup,
       checkSite,
       async stage(sha) {
+        const archiveDates = await createArchiveDates(sha)
+        secrets.push(archiveDates)
         const archive = join(scratch, "source.tar")
         await execFile("git", ["archive", "--format=tar", "--output=" + archive, sha])
         await execFile("tar", ["-xf", archive, "-C", source])
@@ -349,6 +357,8 @@ async function run() {
             "--yes",
             "--build-env",
             "PACHYLAB_PREVIEW_REVISION=" + sha,
+            "--build-env",
+            "PACHYLAB_PREVIEW_GIT_DATES=" + archiveDates,
             "--meta",
             "pachylabRevision=" + sha,
             "--meta",
@@ -361,7 +371,14 @@ async function run() {
             "Retrying the project-scoped Preview deploy through the Vercel Deployments API.",
           )
           useProjectApi = true
-          return stageWithProjectApi({ source, sha, token: VERCEL_TOKEN, lookup, secrets })
+          return stageWithProjectApi({
+            source,
+            sha,
+            archiveDates,
+            token: VERCEL_TOKEN,
+            lookup,
+            secrets,
+          })
         }
         const url = output
           .split(/\r?\n/)
