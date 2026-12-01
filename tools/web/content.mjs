@@ -1,14 +1,8 @@
 import { createHash } from "node:crypto"
 import matter from "gray-matter"
-import { JSON_SCHEMA, load } from "js-yaml"
-import { unified } from "unified"
-import remarkParse from "remark-parse"
-import remarkGfm from "remark-gfm"
-import remarkMath from "remark-math"
-import remarkRehype from "remark-rehype"
-import rehypeKatex from "rehype-katex"
-import { toHtml } from "hast-util-to-html"
+import { dump, JSON_SCHEMA, load } from "js-yaml"
 import { visit } from "unist-util-visit"
+import { parser, renderMarkdown } from "./markdown.mjs"
 
 export const repository = "pachylab/blog"
 export const repositoryId = 1247492506
@@ -25,13 +19,6 @@ const maxMarkdown = 250_000
 const maxAssets = 2_900_000
 const maxImage = 2_000_000
 const parseOptions = { engines: { yaml: (source) => load(source, { schema: JSON_SCHEMA }) } }
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath)
-const renderer = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkMath)
-  .use(remarkRehype)
-  .use(rehypeKatex, { trust: false, strict: "warn" })
 
 export class CmsError extends Error {
   constructor(status, message) {
@@ -97,7 +84,15 @@ function notePath(input) {
   ) {
     throw new CmsError(400, "카테고리와 영문 소문자 URL 이름을 확인하세요.")
   }
-  return "content/" + input.category + "/" + input.slug + ".md"
+  const subcategory = input.subcategory ?? ""
+  if (typeof subcategory !== "string" || subcategory.length > 100) {
+    throw new CmsError(400, "하위 카테고리 경로를 확인하세요.")
+  }
+  const folders = subcategory ? subcategory.split("/") : []
+  if (folders.length > 5 || folders.some((part) => !slug.test(part) || ignored.has(part))) {
+    throw new CmsError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
+  }
+  return ["content", input.category, ...folders, input.slug + ".md"].join("/")
 }
 
 function markdownBody(value, publishing = false) {
@@ -224,7 +219,17 @@ async function read(api, entry) {
   return { ...data, revision: sha }
 }
 
-export async function listNotes(api) {
+function noteDate(meta) {
+  return (
+    [meta.modified, meta.updated, meta.created, meta.date]
+      .map((date) => (typeof date === "string" ? date : ""))
+      .map((date) => date.slice(0, 10))
+      .find((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))) ?? null
+  )
+}
+
+export async function listNotes(api, query = "") {
+  const search = query.trim().toLocaleLowerCase("ko").slice(0, 160)
   const { entries } = await snapshot(api)
   const files = [...entries.values()]
     .filter((entry) => regular(entry) && validNote(entry.path) && entry.size <= maxMarkdown)
@@ -234,10 +239,16 @@ export async function listNotes(api) {
     const group = await Promise.all(
       files.slice(index, index + 8).map(async (entry) => {
         const path = entry.path
-        const category = path.split("/").length > 2 ? path.split("/")[1] : ""
+        const category = path.split("/").slice(1, -1).join("/")
         try {
-          const { data } = await read(api, entry)
-          return { path, title: String(data.title ?? fallbackTitle(path)), category }
+          const { data, content } = await read(api, entry)
+          const title = String(data.title ?? fallbackTitle(path))
+          if (
+            search &&
+            ![title, path, content].some((value) => value.toLocaleLowerCase("ko").includes(search))
+          )
+            return null
+          return { path, title, category, modified: noteDate(data) }
         } catch (error) {
           if (error instanceof CmsError && error.status === 404) return null
           throw error
@@ -246,7 +257,9 @@ export async function listNotes(api) {
     )
     notes.push(...group.filter(Boolean))
   }
-  return notes
+  return notes.sort(
+    (a, b) => (b.modified ?? "").localeCompare(a.modified ?? "") || a.path.localeCompare(b.path),
+  )
 }
 
 export async function openNote(api, path) {
@@ -263,28 +276,23 @@ export async function openNote(api, path) {
 }
 
 export async function preview(input) {
-  const path = notePath(input)
   const body = markdownBody(input.markdown)
-  const assets = new Map(images(input, path).map((item) => [item.relative, item]))
-  const tree = await renderer.run(renderer.parse(body))
-  visit(tree, "element", (element) => {
-    if (element.tagName !== "img" || typeof element.properties.src !== "string") return
-    const src = element.properties.src
-    const image = assets.get(src)
-    if (image) {
-      element.properties.src = "data:" + image.mime + ";base64," + image.bytes
-      return
-    }
+  let path
+  if (input.path || input.images?.length) {
+    path = notePath(input)
+  } else {
     try {
-      const location = new URL(src, "https://preview.invalid" + postUrl(path))
-      if (location.origin === "https://preview.invalid" && location.pathname.startsWith("/blog/")) {
-        element.properties.src = location.pathname + location.search
-      } else delete element.properties.src
+      path = notePath(input)
     } catch {
-      delete element.properties.src
+      // An unfinished title or slug can still be previewed.
+      path =
+        "content/" +
+        (categories.has(input.category) ? input.category : "physical-ai") +
+        "/preview.md"
     }
-  })
-  return { html: toHtml(tree) }
+  }
+  const attachments = new Map(images(input, path).map((item) => [item.relative, item]))
+  return renderMarkdown(body, { base: postUrl(path), attachments })
 }
 
 async function createBlob(api, content, encoding = "base64") {
@@ -340,7 +348,11 @@ export async function publish(api, input, now = Date.now()) {
     created: previous?.data.created ?? today,
     modified: today,
   }
-  const raw = matter.stringify(body.endsWith("\n") ? body : body + "\n", data)
+  const raw =
+    "---\n" +
+    dump(data, { schema: JSON_SCHEMA }) +
+    "---\n" +
+    (body.endsWith("\n") ? body : body + "\n")
   const files = []
   for (const asset of assets) {
     safeTreeParents(asset.path, entries)
@@ -392,7 +404,20 @@ export async function publication(api, sha, path, origin, request = fetch) {
   const result = { actions: "https://github.com/" + repository + "/actions/runs/" + Number(run.id) }
   if (run.status === "queued" || run.status === "requested") return { ...result, state: "queued" }
   if (run.status !== "completed") return { ...result, state: "building" }
-  if (run.conclusion !== "success") return { ...result, state: "buildFailed" }
+  if (run.conclusion !== "success") {
+    const id = Number(run.id)
+    const attempt = run.run_attempt ? "/attempts/" + Number(run.run_attempt) : ""
+    const { jobs } = await api(prefix + "/actions/runs/" + id + attempt + "/jobs?per_page=100")
+    const verify = jobs?.find((job) => job.name === "verify")
+    const build = verify?.steps?.find((step) =>
+      ["Build Quartz preview", "Run npm run web:build"].includes(step.name),
+    )
+    if (build?.conclusion !== "success") return { ...result, state: "buildFailed" }
+    const deploy = verify.steps?.find(
+      (step) => step.name === "Request Vercel preview when a project hook is configured",
+    )
+    if (deploy?.conclusion === "failure") return { ...result, state: "deploymentFailed" }
+  }
   try {
     const version = await request(origin + "/blog/build-version.json", {
       cache: "no-store",

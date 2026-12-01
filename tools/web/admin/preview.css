@@ -1,0 +1,51 @@
+:root {
+  color-scheme: light;
+  font:
+    16px/1.62 system-ui,
+    sans-serif;
+  color: #18263a;
+}
+body {
+  margin: 0;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+}
+pre,
+table,
+.katex-display {
+  max-width: 100%;
+  overflow: auto;
+}
+pre,
+blockquote {
+  background: #f4f6f9;
+  padding: 0.75rem;
+  border-radius: 0.4rem;
+}
+blockquote {
+  margin-inline: 0;
+  border-inline-start: 3px solid #a7b6c8;
+}
+a {
+  color: #255ca4;
+  text-decoration: underline;
+}
+img,
+.diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+table {
+  display: block;
+  border-collapse: collapse;
+}
+th,
+td {
+  border: 1px solid #a7b6c8;
+  padding: 0.3rem 0.6rem;
+}

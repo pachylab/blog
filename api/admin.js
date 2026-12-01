@@ -117,7 +117,8 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       }
       if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
       const api = github(session.token, request)
-      if (req.method === "GET" && action === "notes") return respond(res, 200, await listNotes(api))
+      if (req.method === "GET" && action === "notes")
+        return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? ""))
       if (req.method === "GET" && action === "note")
         return respond(res, 200, await openNote(api, url.searchParams.get("path")))
       if (req.method === "GET" && action === "status") {

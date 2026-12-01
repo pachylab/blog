@@ -74,12 +74,16 @@ export default ((opts?: Partial<Options>) => {
   TableOfContents.css = modernStyle
   TableOfContents.afterDOMLoaded = concatenateResources(script, overflowListAfterDOMLoaded)
 
-  const LegacyTableOfContents: QuartzComponent = ({ fileData, cfg }: QuartzComponentProps) => {
+  const LegacyTableOfContents: QuartzComponent = ({
+    fileData,
+    cfg,
+    displayClass,
+  }: QuartzComponentProps) => {
     if (!fileData.toc) {
       return null
     }
     return (
-      <details class="toc" open={!fileData.collapseToc}>
+      <details class={classNames(displayClass, "toc")} open={!fileData.collapseToc}>
         <summary>
           <h3>{i18n(cfg.locale).components.tableOfContents.title}</h3>
         </summary>

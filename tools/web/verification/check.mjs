@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { chromium } from "playwright"
+import { verifyDemo } from "./demo.mjs"
 
 const [origin, revision, evidence] = process.argv.slice(2)
 assert.equal(new URL(origin).origin, origin)
@@ -59,7 +60,11 @@ try {
   assert.equal(home?.status(), 200)
   assert.match(await home.headerValue("x-robots-tag"), /noindex/i)
   assert.equal(await desktop.title(), "Pachylab Blog")
-  await desktop.getByRole("heading", { name: "글과 노트" }).waitFor()
+  await desktop.getByRole("heading", { name: "최근 게시글" }).waitFor()
+  await desktop.getByRole("link", { name: "Physical AI 기술 노트" }).waitFor()
+  await desktop.locator(".darkmode").click()
+  assert.equal(await desktop.locator("html").getAttribute("saved-theme"), "dark")
+  await desktop.locator(".darkmode").click()
   await desktop
     .locator(".explorer-content")
     .getByRole("link", { name: "Physical AI", exact: true })
@@ -75,6 +80,7 @@ try {
     ["physical-ai/", "Physical AI"],
     ["journal/", "Journal"],
     ["wiki/", "Wiki"],
+    ["wiki/security/pwn/", "System Hacking"],
   ]) {
     assert.equal((await desktop.goto(origin + "/blog/" + route))?.status(), 200)
     await desktop.getByRole("heading", { name: title, exact: true }).first().waitFor()
@@ -108,6 +114,7 @@ try {
     noindex: true,
     imageAsset: true,
     katexCssAndFont: true,
+    darkMode: true,
   }
 
   const mobile = await browser.newPage({
@@ -148,6 +155,23 @@ try {
   })
   assert.equal(denied.status(), info.enabled ? 401 : 503)
   report.checks.admin = { https: true, session: info, unauthenticatedWriteHttp: denied.status() }
+  const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
+  observe(demo)
+  await verifyDemo(demo, origin, evidence)
+  const demoMobile = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  observe(demoMobile)
+  await verifyDemo(demoMobile, origin, evidence, { mobile: true })
+  report.checks.demo = {
+    desktopAndMobile: true,
+    liveMarkdownTableCodeMathMermaid: true,
+    localImagesByPickerDropPaste: true,
+    draftRecovery: true,
+    repositoryRequests: 0,
+  }
   assert.deepEqual(report.pageErrors, [])
   assert.deepEqual(report.failures, [])
   assert.deepEqual(report.consoleErrors, [])

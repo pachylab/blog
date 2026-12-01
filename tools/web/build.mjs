@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process"
+import { build } from "esbuild"
 import { cp, mkdir, writeFile } from "node:fs/promises"
+import { renderAdminPage } from "./admin-page.mjs"
 
 const configuredOrigin = process.env.PACHYLAB_WEB_ORIGIN
 const host =
@@ -33,6 +35,15 @@ execFileSync(process.execPath, ["quartz/bootstrap-cli.mjs", "build", "--output",
 await writeFile("public/robots.txt", "User-agent: *\nDisallow: /\n")
 await writeFile("public/blog/build-version.json", JSON.stringify({ revision }) + "\n")
 await mkdir("public/admin", { recursive: true })
-await cp("tools/web/admin", "public/admin", { recursive: true, force: true }).catch((error) => {
-  if (error.code !== "ENOENT") throw error
+await cp("tools/web/admin", "public/admin", { recursive: true, force: true })
+await cp("tools/web/admin-frame.html", "public/admin-frame.html")
+await writeFile("public/admin-demo.html", renderAdminPage({ demo: true }))
+await build({
+  entryPoints: ["tools/web/demo-client.mjs"],
+  outfile: "public/admin/demo.js",
+  bundle: true,
+  minify: true,
+  platform: "browser",
+  format: "esm",
+  legalComments: "linked",
 })

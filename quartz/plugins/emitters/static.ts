@@ -40,6 +40,29 @@ export const Static: QuartzEmitterPlugin = () => ({
       await fs.promises.copyFile(joinSegments(katexDist, "..", "LICENSE"), license)
       yield license
     }
+    if (cfg.plugins.transformers.some((plugin) => plugin.name === "ObsidianFlavoredMarkdown")) {
+      const packageRoot = dirname(require.resolve("mermaid/package.json"))
+      const dist = joinSegments(packageRoot, "dist")
+      const mermaidPath = joinSegments(outputStaticPath, "mermaid")
+      const chunks = "chunks/mermaid.esm.min"
+      const files = (await fs.promises.readdir(joinSegments(dist, chunks))).filter((file) =>
+        file.endsWith(".mjs"),
+      )
+      for (const file of [
+        "mermaid.esm.min.mjs",
+        ...files.map((file) => joinSegments(chunks, file)),
+      ]) {
+        const destination = joinSegments(mermaidPath, file) as FilePath
+        await fs.promises.mkdir(dirname(destination), { recursive: true })
+        await fs.promises.copyFile(joinSegments(dist, file), destination)
+        yield destination
+      }
+      for (const file of ["LICENSE", "THIRD_PARTY_NOTICES"]) {
+        const destination = joinSegments(mermaidPath, file) as FilePath
+        await fs.promises.copyFile(joinSegments(packageRoot, file), destination)
+        yield destination
+      }
+    }
   },
   async *partialEmit() {},
 })

@@ -1,5 +1,7 @@
+import { h } from "preact"
 import { PageLayout, SharedLayout } from "./quartz/cfg"
 import * as Component from "./quartz/components"
+import PostNavigation, { isBlogPost } from "./quartz/components/PostNavigation"
 import type { FileTrieNode } from "./quartz/util/fileTrie"
 
 const explorerSortFn = (a: FileTrieNode, b: FileTrieNode) => {
@@ -30,15 +32,13 @@ export const sharedPageComponents: SharedLayout = {
   head: Component.Head(),
   header: [],
   afterBody: [
+    PostNavigation,
     Component.ConditionalRender({
       component: Component.RecentNotes({
-        title: "글과 노트",
+        title: "최근 게시글",
         limit: 10,
-        filter: (f) =>
-          Boolean(f.slug) &&
-          !["index", "journal/index", "wiki/index"].includes(f.slug!) &&
-          f.frontmatter?.listing !== true &&
-          f.frontmatter?.draft !== true,
+        filter: isBlogPost,
+        empty: "아직 발행된 게시글이 없습니다.",
       }),
       condition: (page) => page.fileData.slug === "index",
     }),
@@ -53,6 +53,12 @@ export const defaultContentPageLayout: PageLayout = {
   beforeBody: [
     Component.Breadcrumbs(),
     Component.ArticleTitle(),
+    Component.ConditionalRender({
+      component: () =>
+        h("a", { class: "internal", href: "./physical-ai/" }, "Physical AI 기술 노트"),
+      condition: (page) => page.fileData.slug === "index",
+    }),
+    Component.MobileOnly(Component.TableOfContents({ layout: "legacy" })),
     Component.ConditionalRender({
       component: Component.ContentMeta(),
       condition: (page) =>

@@ -1,0 +1,108 @@
+import assert from "node:assert/strict"
+import path from "node:path"
+
+export async function verifyDemo(page, origin, evidence, { mobile = false } = {}) {
+  const unexpected = []
+  const monitor = (request) => {
+    const url = new URL(request.url())
+    if (url.origin !== origin || url.pathname === "/api/admin" || request.method() !== "GET") {
+      unexpected.push([request.method(), request.url()])
+    }
+  }
+  page.on("request", monitor)
+  const response = await page.goto(origin + "/admin-demo")
+  assert.equal(response?.status(), 200)
+  await page.getByText("GitHub 저장과 발행은 비활성화되어 있습니다.", { exact: false }).waitFor()
+  await page.getByRole("button", { name: /센서 노트 예제/ }).waitFor()
+  assert.ok(await page.locator("#commit").isDisabled())
+  const preview = page.frameLocator("#preview")
+
+  if (mobile) {
+    assert.ok(await page.locator("#markdown").isVisible())
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.getByRole("button", { name: "미리보기", exact: true }).click()
+  }
+  await preview.locator(".katex").waitFor()
+  await preview.locator(".diagram svg").waitFor()
+  await preview.locator("code.language-python").waitFor()
+  await preview.getByRole("table").waitFor()
+  const frame = await page.locator("#preview").elementHandle()
+  assert.equal(await frame.getAttribute("sandbox"), "allow-scripts")
+  assert.equal(await (await frame.contentFrame()).evaluate(() => self.origin), "null")
+  await page.screenshot({
+    path: path.join(evidence, mobile ? "admin-demo-mobile.png" : "admin-demo.png"),
+  })
+
+  if (!mobile) {
+    await page.locator("#query").fill("이동 평균")
+    await page.getByText("1개 · 최근 수정순", { exact: true }).waitFor()
+    await page.locator("#query").fill("")
+    await page.getByRole("button", { name: "새 글", exact: true }).click()
+    await page.locator("#title").fill("체험용 글")
+    await page.locator("#slug").fill("preview-only")
+    await page.locator("#subcategory").fill("sensors/vision")
+    await page.locator("#code-language").selectOption("typescript")
+    await page.getByRole("button", { name: "코드 삽입" }).click()
+    assert.match(await page.locator("#markdown").inputValue(), /```typescript/)
+    await page.locator("#markdown").fill("## 실시간 변경\n\n이 글은 체험용입니다.\n")
+    await preview.getByRole("heading", { name: "실시간 변경" }).waitFor()
+    await setImage(page, "picker")
+    await setImage(page, "drop")
+    await setImage(page, "paste")
+    await page.waitForFunction(
+      () => document.querySelector("#markdown").value.match(/!\[첨부 이미지\]/g)?.length === 3,
+    )
+    await preview.locator("img").last().waitFor()
+    assert.equal(await preview.locator("img").count(), 3)
+    for (const image of await preview.locator("img").all()) {
+      await image.evaluate((img) => img.decode())
+    }
+    await page.getByText("이 탭에 임시 저장했습니다.", { exact: true }).waitFor()
+    page.once("dialog", (dialog) => dialog.accept())
+    await page.reload()
+    await page.getByText("이 탭의 임시 글을 복원했습니다.").waitFor()
+    assert.equal(await page.locator("#title").inputValue(), "체험용 글")
+    await preview.locator("img").last().waitFor()
+    assert.equal(await preview.locator("img").count(), 3)
+  }
+  assert.deepEqual(unexpected, [])
+  page.off("request", monitor)
+}
+
+export async function setImage(page, method) {
+  const source = await page.evaluate((type) => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 8
+    canvas.height = 8
+    const context = canvas.getContext("2d")
+    context.fillStyle = { picker: "green", drop: "navy", paste: "red" }[type]
+    context.fillRect(0, 0, 8, 8)
+    return canvas.toDataURL("image/png").split(",")[1]
+  }, method)
+  const buffer = Buffer.from(source, "base64")
+  if (method === "picker") {
+    await page
+      .locator("#image")
+      .setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer })
+  } else {
+    await page.locator("#markdown").evaluate(
+      (editor, { data, type }) => {
+        const transfer = new DataTransfer()
+        transfer.items.add(
+          new File([Uint8Array.from(atob(data), (ch) => ch.charCodeAt(0))], "fixture.png", {
+            type: "image/png",
+          }),
+        )
+        const event =
+          type === "drop"
+            ? new DragEvent("drop", { bubbles: true, dataTransfer: transfer })
+            : new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer })
+        editor.dispatchEvent(event)
+      },
+      { data: source, type: method },
+    )
+  }
+  await page.locator("#image").waitFor({ state: "visible" })
+  await page.waitForFunction(() => !document.querySelector("#editor-fields").disabled)
+  return buffer
+}

@@ -1,0 +1,293 @@
+import assert from "node:assert/strict"
+import { createHash, randomBytes } from "node:crypto"
+import { createServer } from "node:http"
+import serve from "serve-handler"
+import { chromium } from "playwright"
+import { createAdmin } from "../../../api/admin.js"
+import { repositoryId } from "../content.mjs"
+import { setImage } from "./demo.mjs"
+
+const fakeOrigin = "https://cms-test.invalid"
+const base = "/repos/pachylab/blog"
+const owner = { id: 262262308, login: "mock-administrator" }
+const file = "content/physical-ai/sensors/test-article.md"
+const target = "/blog/physical-ai/sensors/test-article"
+const fakeToken = "ghu_isolated_mock_token"
+const hash = (value) => createHash("sha1").update(JSON.stringify(value)).digest("hex")
+const json = (value, status = 200) => Response.json(value, { status })
+
+const blobs = new Map()
+const trees = new Map()
+const commits = new Map()
+let head
+let publication = "queued"
+let calls = []
+
+function blob(content) {
+  const sha = hash(content)
+  blobs.set(sha, { encoding: "base64", content })
+  return sha
+}
+
+function tree(entries) {
+  const sha = hash(entries)
+  trees.set(sha, entries)
+  return sha
+}
+
+function commit(value) {
+  const sha = hash(value)
+  commits.set(sha, value)
+  return sha
+}
+
+function addRemoteEdit() {
+  const { tree: currentTree } = commits.get(head)
+  const entries = trees.get(currentTree)
+  const raw = Buffer.from("---\ntitle: 글 제목\nmodified: 2026-01-03\n---\n\n서로 다른 원격 본문\n")
+  head = commit({
+    message: "Test concurrent remote edit",
+    tree: tree(
+      entries.map((entry) =>
+        entry.path === file ? { ...entry, sha: blob(raw.toString("base64")) } : entry,
+      ),
+    ),
+    parents: [head],
+  })
+}
+
+async function request(url, options) {
+  const location = new URL(url)
+  const path = location.pathname
+  const method = options.method ?? "GET"
+  if (location.origin === fakeOrigin) {
+    if (path === "/blog/build-version.json")
+      return json({ revision: publication === "published" ? head : "0".repeat(40) })
+    if (path === target) return new Response(null, { headers: { "Content-Type": "text/html" } })
+    assert.fail("Unexpected mock preview request: " + path)
+  }
+  if (location.origin === "https://github.com" && path === "/login/oauth/access_token") {
+    assert.equal(options.body.get("redirect_uri"), fakeOrigin + "/api/admin")
+    assert.equal(options.body.get("repository_id"), String(repositoryId))
+    return json({ access_token: fakeToken, expires_in: 28800 })
+  }
+  assert.equal(location.origin, "https://api.github.com")
+  assert.equal(options.headers.Authorization, "Bearer " + fakeToken)
+  calls.push([method, path])
+  if (path === "/user") return json(owner)
+  if (path === "/repositories/" + repositoryId) {
+    return json({
+      id: repositoryId,
+      full_name: "pachylab/blog",
+      owner,
+      permissions: { push: true },
+    })
+  }
+  if (path === "/user/installations") {
+    return json({
+      installations: [
+        {
+          id: 11,
+          account: owner,
+          repository_selection: "selected",
+          permissions: { contents: "write", actions: "read" },
+        },
+      ],
+    })
+  }
+  if (path === "/user/installations/11/repositories") {
+    return json({ total_count: 1, repositories: [{ id: repositoryId }] })
+  }
+
+  assert.ok(path.startsWith(base + "/"), path)
+  const relative = path.slice(base.length)
+  const data = options.body ? JSON.parse(options.body) : undefined
+  if (relative === "/git/ref/heads/codex/mvp") return json({ object: { sha: head } })
+  if (relative.startsWith("/git/commits/")) {
+    const value = commits.get(relative.split("/").at(-1))
+    return json({ ...value, tree: { sha: value.tree } })
+  }
+  if (relative.startsWith("/git/blobs/")) return json(blobs.get(relative.split("/").at(-1)))
+  if (relative.startsWith("/git/trees/")) {
+    const entries = trees.get(relative.split("/").at(-1))
+    return json({
+      tree: entries.map((entry) => ({
+        ...entry,
+        size: Buffer.from(blobs.get(entry.sha).content, "base64").length,
+      })),
+      truncated: false,
+    })
+  }
+  if (relative === "/git/blobs" && method === "POST") return json({ sha: blob(data.content) }, 201)
+  if (relative === "/git/trees" && method === "POST") {
+    const oldEntries = trees.get(data.base_tree)
+    const newPaths = new Set(data.tree.map((value) => value.path))
+    return json(
+      { sha: tree([...oldEntries.filter((value) => !newPaths.has(value.path)), ...data.tree]) },
+      201,
+    )
+  }
+  if (relative === "/git/commits" && method === "POST") return json({ sha: commit(data) }, 201)
+  if (relative === "/git/refs/heads/codex/mvp" && method === "PATCH") {
+    assert.equal(data.force, false)
+    if (commits.get(data.sha).parents[0] !== head) return json({ message: "non-fast-forward" }, 422)
+    head = data.sha
+    return json({ object: { sha: head } })
+  }
+  if (relative === "/actions/workflows/mvp-verify.yml/runs") {
+    assert.equal(location.searchParams.get("branch"), "codex/mvp")
+    if (publication === "queued") return json({ workflow_runs: [] })
+    return json({
+      workflow_runs: [
+        {
+          id: 101,
+          head_sha: location.searchParams.get("head_sha"),
+          head_branch: "codex/mvp",
+          status: "completed",
+          conclusion: publication === "buildFailed" ? "failure" : "success",
+          run_attempt: 1,
+        },
+      ],
+    })
+  }
+  if (relative === "/actions/runs/101/attempts/1/jobs") {
+    return json({
+      jobs: [{ name: "verify", steps: [{ name: "Build Quartz preview", conclusion: "failure" }] }],
+    })
+  }
+  if (relative.endsWith("/status")) {
+    return json({
+      statuses: [
+        {
+          context: "Vercel – pachylab-blog-preview",
+          state: publication === "deploymentFailed" ? "failure" : "pending",
+        },
+      ],
+    })
+  }
+  assert.fail("Unexpected mock GitHub API call: " + method + " " + path)
+}
+
+head = commit({ tree: tree([]), parents: [] })
+const initialHead = head
+const handler = createAdmin({
+  env: {
+    PACHYLAB_WEB_ORIGIN: fakeOrigin,
+    PACHYLAB_GITHUB_APP_CLIENT_ID: "isolated-app",
+    PACHYLAB_GITHUB_APP_CLIENT_SECRET: "isolated-secret",
+    PACHYLAB_CMS_SESSION_KEY: randomBytes(32).toString("base64url"),
+  },
+  request,
+})
+const server = createServer(async (req, res) => {
+  if (new URL(req.url, fakeOrigin).pathname === "/api/admin") {
+    req.headers.host = new URL(fakeOrigin).host
+    if (req.headers.origin === origin) req.headers.origin = fakeOrigin
+    return handler(req, res)
+  }
+  if (/^\/blog\/static\/(mermaid|katex\/fonts)\//.test(req.url)) {
+    res.setHeader("Access-Control-Allow-Origin", "*")
+  }
+  if (req.url === "/admin-frame") {
+    res.setHeader("Content-Security-Policy", "sandbox allow-scripts; frame-ancestors 'self'")
+    res.setHeader("X-Frame-Options", "SAMEORIGIN")
+  }
+  return serve(req, res, { public: "public" })
+})
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+const origin = "http://localhost:" + server.address().port
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.PACHYLAB_CHROMIUM,
+})
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+  const errors = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  page.on("console", (entry) => {
+    if (entry.type() === "error" && !entry.text().includes("409")) errors.push(entry.text())
+  })
+  await page.route("**/*", (route) => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    errors.push("Unexpected browser destination: " + route.request().url())
+    return route.abort()
+  })
+
+  const login = await page.request.get(origin + "/api/admin?action=login", { maxRedirects: 0 })
+  assert.equal(login.status(), 303)
+  const state = new URL(login.headers().location).searchParams.get("state")
+  const callback = await page.request.get(origin + "/api/admin?code=mock&state=" + state, {
+    maxRedirects: 0,
+  })
+  assert.equal(callback.headers().location, "/api/admin")
+  const cookies = await page.context().cookies()
+  assert.equal(cookies.length, 1)
+  assert.equal(cookies[0].httpOnly, true)
+
+  assert.equal((await page.goto(origin + "/api/admin"))?.status(), 200)
+  await page.getByRole("heading", { name: "게시글", exact: true }).waitFor()
+  await page.locator("#title").fill("글 제목")
+  await page.locator("#slug").fill("test-article")
+  await page.locator("#subcategory").fill("sensors")
+  await page.locator("#tags").fill("robotics, 센서")
+  await page.locator("#markdown").fill("## 모의 저장\n\n본문 검색용 단서\n")
+  await setImage(page, "picker")
+  await page.frameLocator("#preview").locator("img").waitFor()
+  await page.locator("#commit").click()
+  await page
+    .getByText("GitHub에 저장했습니다. 빌드 대기 중입니다.")
+    .waitFor({ timeout: 8000 })
+    .catch(async (error) => {
+      throw new Error(await page.locator("#status").innerText(), { cause: error })
+    })
+  const firstCommit = commits.get(head)
+  assert.deepEqual(firstCommit.parents, [initialHead])
+  assert.deepEqual(
+    trees.get(firstCommit.tree).map((item) => item.path.split("/").slice(0, 4).join("/")),
+    ["content/physical-ai/sensors/media", file],
+  )
+  assert.equal(calls.filter(([method]) => method === "PATCH").length, 1)
+
+  publication = "buildFailed"
+  await page.locator("#check-publication").click()
+  await page.getByText(/빌드에 실패했습니다/).waitFor()
+  publication = "deploymentFailed"
+  await page.locator("#check-publication").click()
+  await page.getByText(/미리보기 배포에 실패했습니다/).waitFor()
+  publication = "published"
+  await page.locator("#check-publication").click()
+  await page.getByText("미리보기에 발행했습니다.").waitFor()
+  assert.equal(await page.locator("#published-link").getAttribute("href"), fakeOrigin + target)
+
+  await page.locator("#query").fill("본문 검색용 단서")
+  await page.getByText("1개 · 최근 수정순").waitFor()
+  await page.locator("#filter-category").selectOption("physical-ai/sensors")
+  await page.getByRole("button", { name: /글 제목/ }).waitFor()
+  await page.locator("#markdown").fill("병합 전에 내가 작성한 내용")
+  addRemoteEdit()
+  await page.locator("#commit").click()
+  await page.getByText(/GitHub에 더 최신 글이 있습니다/).waitFor()
+  await page.locator("#review-conflict").click()
+  await page.locator("#latest-markdown").waitFor()
+  assert.match(await page.locator("#latest-markdown").inputValue(), /서로 다른 원격 본문/)
+  assert.equal(await page.locator("#markdown").inputValue(), "병합 전에 내가 작성한 내용")
+  page.once("dialog", (dialog) => dialog.accept())
+  await page.locator("#resolve-conflict").click()
+  await page.getByText(/저장 기준을 최신 버전으로 변경했습니다/).waitFor()
+  await page.locator("#markdown").fill("서로 다른 원격 본문\n\n병합 전에 내가 작성한 내용")
+  await page.locator("#commit").click()
+  await page.getByText("GitHub에 저장했습니다.", { exact: true }).waitFor()
+  const post = trees.get(commits.get(head).tree).find((entry) => entry.path === file)
+  const markdown = Buffer.from(blobs.get(post.sha).content, "base64").toString()
+  assert.match(markdown, /서로 다른 원격 본문/)
+  assert.match(markdown, /병합 전에 내가 작성한 내용/)
+  assert.equal(calls.filter(([method]) => method === "PATCH").length, 2)
+  assert.ok(!(await page.evaluate(() => JSON.stringify(sessionStorage))).includes(fakeToken))
+  assert.deepEqual(errors, [])
+  console.log(
+    "Mock CMS browser passed: scoped mock login, search, one-commit image + Markdown, build and deploy failures, exact live URL, conflict and merge.",
+  )
+} finally {
+  await browser.close()
+  server.close()
+}
