@@ -214,12 +214,12 @@ test("only the CLI startup account lookup error enables the project API retry", 
   assert.ok(!cliAccountUnavailable({ stderr: "Error: Could not deploy: User not found (404)" }))
 })
 
-test("a Preview without the configured noindex header cannot pass the alias gate", async () => {
+test("the alias gate requires both configured robots directives", async () => {
   async function request(url) {
     const location = new URL(url)
     if (location.pathname.endsWith(".json")) return Response.json({ revision: sha })
     assert.equal(location.pathname, "/blog/")
-    return new Response(null)
+    return new Response(null, { headers: { "X-Robots-Tag": "noindex" } })
   }
   assert.equal(await checkSite(candidate.url, sha, false, request), false)
 })

@@ -49,7 +49,7 @@
 
 ## Vercel Preview 자동 배포
 
-`pachylab/blog`의 `codex/mvp` push가 [워크플로](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)를 시작한다. 검사·테스트·빌드를 통과한 SHA의 Git 아카이브를 Vercel CLI 68.0.0으로 기존 `pachylab-blog-preview` 프로젝트의 **Preview**에 올린다. CLI가 시작 단계의 계정 조회에서 `User not found (404)`로 끝나면 같은 토큰으로 해당 프로젝트의 Vercel Deployments API를 사용하고 `vercel.json`의 라우팅 규칙을 함께 전달한다. CLI 오류는 토큰을 가린 출력과 종료 코드로 기록한다. 배포가 준비되면 프로젝트, Preview 대상, SHA 표식, `noindex` 헤더와 관리자 엔드포인트를 확인한 후 기존 주소에 할당한다. 주소에서 다시 검증하지 못하면 직전 배포로 복구한다. 재실행 중 더 새 커밋이 생기면 예전 커밋의 주소 할당을 중단한다.
+`pachylab/blog`의 `codex/mvp` push가 [워크플로](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)를 시작한다. 검사·테스트·빌드를 통과한 SHA의 Git 아카이브를 Vercel CLI 68.0.0으로 기존 `pachylab-blog-preview` 프로젝트의 **Preview**에 올린다. CLI가 시작 단계의 계정 조회에서 `User not found (404)`로 끝나면 같은 토큰으로 해당 프로젝트의 Vercel Deployments API를 사용하고 `vercel.json`의 라우팅 규칙을 함께 전달한다. CLI 오류는 토큰을 가린 출력과 종료 코드로 기록한다. 배포가 준비되면 프로젝트, Preview 대상, SHA 표식, `noindex, nofollow` 헤더와 관리자 엔드포인트를 확인한 후 기존 주소에 할당한다. 주소에서 다시 검증하지 못하면 직전 배포로 복구한다. 재실행 중 더 새 커밋이 생기면 예전 커밋의 주소 할당을 중단한다.
 
 자동 배포에는 GitHub Actions 환경 `pachylab-preview`의 `VERCEL_TOKEN` 비밀 한 개만 필요하다. 프로젝트·팀 ID는 배포 코드에 고정한다. 현재 Vercel에 연결된 GitHub 계정과 Deploy Hook은 이 과정에 관여하지 않는다. Vercel은 배포할 때 프로젝트의 전체 Preview 환경 변수를 적용한다.
 

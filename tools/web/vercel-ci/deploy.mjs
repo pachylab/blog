@@ -74,10 +74,12 @@ export async function checkSite(host, sha, wait, request = fetch) {
         request(origin + "/blog/build-version.json?revision=" + sha, options),
         request(origin + "/blog/", { ...options, method: "HEAD", redirect: "follow" }),
       ])
+      const robots = home.headers.get("x-robots-tag") ?? ""
       if (
         home.ok &&
         (!home.redirected || new URL(home.url).origin === origin) &&
-        /\bnoindex\b/i.test(home.headers.get("x-robots-tag") ?? "") &&
+        /\bnoindex\b/i.test(robots) &&
+        /\bnofollow\b/i.test(robots) &&
         marker.ok &&
         (await marker.json()).revision === sha
       ) {
@@ -385,7 +387,7 @@ async function run() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   run().catch((error) => {
-    console.error(error.message)
+    console.error(redactDiagnostic(error.message, [process.env.VERCEL_TOKEN, process.env.GH_TOKEN]))
     process.exitCode = 1
   })
 }
