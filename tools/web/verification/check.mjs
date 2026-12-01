@@ -54,6 +54,15 @@ try {
   report.checks.productionHttp = production?.status ?? null
   if (production?.ok)
     report.checks.productionPage = (await production.text()).includes("Pachylab Blog")
+  report.checks.productionRoutes = {}
+  for (const route of ["about", "wiki/"]) {
+    const response = await fetch("https://pachylab.github.io/blog/" + route, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null)
+    report.checks.productionRoutes[route] = response?.status ?? null
+  }
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   observe(desktop)
   const home = await desktop.goto(origin + "/blog/")

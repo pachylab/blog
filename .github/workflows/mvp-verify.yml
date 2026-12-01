@@ -26,6 +26,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - name: Build Pages candidate
+        run: npm run web:pages
       - name: Build Quartz preview
         run: npm run web:build
       - uses: actions/upload-artifact@v4
