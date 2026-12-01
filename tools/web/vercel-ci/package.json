@@ -2,6 +2,7 @@
   "name": "pachylab-vercel-ci",
   "private": true,
   "dependencies": {
+    "@vercel/client": "18.13.0",
     "vercel": "68.0.0"
   }
 }

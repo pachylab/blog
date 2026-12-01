@@ -123,6 +123,30 @@ function redactDiagnostic(value, secrets) {
     .trim()
 }
 
+export function cliAccountUnavailable(error) {
+  const text = stripVTControlCharacters([error.stderr, error.stdout].filter(Boolean).join("\n"))
+  return /Not able to load user because of unexpected error: User not found\.?\s*\(404\)/i.test(
+    text,
+  )
+}
+
+function cliFailureType(reason, diagnostic, error) {
+  if (cliAccountUnavailable(error)) return "account-lookup"
+  if (reason) return reason
+  if (
+    /unknown (?:option|argument|flag)|unexpected (?:argument|flag)|unrecognized option/i.test(
+      diagnostic,
+    )
+  )
+    return "invalid-arguments"
+  if (/\b401\b|invalid (?:access )?token|not authenticated|not logged in/i.test(diagnostic))
+    return "authentication"
+  if (/\b403\b|forbidden|permission denied|insufficient (?:permissions|scope)/i.test(diagnostic))
+    return "authorization"
+  if (/fetch failed|network|timed out|ECONNRESET|ENOTFOUND/i.test(diagnostic)) return "network"
+  return typeof error.code === "string" || error.signal ? "process" : "cli"
+}
+
 export function describeCliFailure(action, error, secrets = []) {
   let data
   try {
@@ -142,21 +166,7 @@ export function describeCliFailure(action, error, secrets = []) {
   const stderr = redactDiagnostic(error.stderr, secrets)
   const fallback = stderr || details ? "" : redactDiagnostic(error.stdout, secrets)
   const diagnostic = [reason, details, stderr, fallback].filter(Boolean).join("\n")
-  const type = reason
-    ? redactDiagnostic(reason, secrets)
-    : /unknown (?:option|argument|flag)|unexpected (?:argument|flag)|unrecognized option/i.test(
-          diagnostic,
-        )
-      ? "invalid-arguments"
-      : /\b401\b|invalid (?:access )?token|not authenticated|not logged in/i.test(diagnostic)
-        ? "authentication"
-        : /\b403\b|forbidden|permission denied|insufficient (?:permissions|scope)/i.test(diagnostic)
-          ? "authorization"
-          : /fetch failed|network|timed out|ECONNRESET|ENOTFOUND/i.test(diagnostic)
-            ? "network"
-            : typeof error.code === "string" || error.signal
-              ? "process"
-              : "cli"
+  const type = redactDiagnostic(cliFailureType(reason, diagnostic, error), secrets)
   const status = Number.isInteger(error.code)
     ? "exit " + error.code
     : error.signal
@@ -172,8 +182,67 @@ export function describeCliFailure(action, error, secrets = []) {
   return sections.join("\n").replace(/\n/g, "\n  | ")
 }
 
+function apiFailure(action, error, secrets) {
+  const details = redactDiagnostic(
+    [Number.isInteger(error?.status) && "HTTP " + error.status, error?.code, error?.message]
+      .filter((value) => typeof value === "string")
+      .join(": "),
+    secrets,
+  )
+  return new Error(
+    (action + (details ? ": " + details.slice(0, 600) : " failed.")).replace(/\n/g, "\n  | "),
+  )
+}
+
+async function stageWithProjectApi({ source, sha, token, lookup, secrets }) {
+  const { createDeployment } = await import("@vercel/client")
+  const events = createDeployment(
+    { token, path: source, teamId, isDirectory: true },
+    {
+      name: "pachylab-blog-preview",
+      project: projectId,
+      target: "preview",
+      autoAssignCustomDomains: false,
+      build: { env: { PACHYLAB_PREVIEW_REVISION: sha } },
+      meta: { pachylabRevision: sha, pachylabBranch: previewTarget.branch },
+      projectSettings: {
+        framework: null,
+        buildCommand: "npm run web:deploy",
+        outputDirectory: "public",
+        nodeVersion: "22.x",
+      },
+    },
+  )
+  for await (const event of events) {
+    if (event.type === "error") throw apiFailure("Vercel Preview creation", event.payload, secrets)
+    if (event.type !== "created") continue
+    const id = event.payload?.id
+    if (!/^dpl_[A-Za-z0-9]+$/.test(id)) throw new Error("Vercel did not return a deployment ID.")
+    console.log("Created Vercel Preview " + id + " through the Deployments API.")
+    const deadline = Date.now() + 8 * 60_000
+    while (Date.now() < deadline) {
+      const deployment = await lookup(id)
+      if (deployment.readyState === "READY") return deployment
+      if (["ERROR", "CANCELED"].includes(deployment.readyState)) {
+        throw apiFailure(
+          "Vercel Preview " + deployment.readyState.toLowerCase(),
+          {
+            code: deployment.errorCode,
+            message: deployment.errorMessage,
+          },
+          secrets,
+        )
+      }
+      await delay(3000)
+    }
+    throw new Error("The Vercel Preview build did not become ready within eight minutes.")
+  }
+  throw new Error("The Vercel Deployments API did not report a created deployment.")
+}
+
 async function run() {
   const { VERCEL_TOKEN, GH_TOKEN, GITHUB_SHA } = process.env
+  const secrets = [VERCEL_TOKEN, GH_TOKEN]
   if (!environmentValid(process.env) || !VERCEL_TOKEN || !GH_TOKEN) {
     throw new Error("The deploy job must be an authenticated push run for pachylab/blog codex/mvp.")
   }
@@ -200,24 +269,32 @@ async function run() {
           )
         ).stdout.trim()
       } catch (error) {
-        throw new Error(
-          describeCliFailure(args.slice(0, 2).join(" "), error, [VERCEL_TOKEN, GH_TOKEN]),
-        )
+        const failure = new Error(describeCliFailure(args.slice(0, 2).join(" "), error, secrets))
+        if (cliAccountUnavailable(error)) failure.code = "VERCEL_CLI_USER_NOT_FOUND"
+        throw failure
       }
     }
-    async function lookup(host) {
-      const response = await fetch(
-        "https://api.vercel.com/v13/deployments/" + encodeURIComponent(host) + "?teamId=" + teamId,
-        {
-          headers: { Authorization: "Bearer " + VERCEL_TOKEN },
-          redirect: "error",
-          signal: AbortSignal.timeout(10_000),
+    async function vercelRequest(path, data) {
+      const response = await fetch("https://api.vercel.com" + path + "?teamId=" + teamId, {
+        method: data ? "POST" : "GET",
+        headers: {
+          Authorization: "Bearer " + VERCEL_TOKEN,
+          ...(data && { "Content-Type": "application/json" }),
         },
-      )
+        ...(data && { body: JSON.stringify(data) }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10_000),
+      })
+      const body = await response.json().catch(() => null)
       if (!response.ok)
-        throw new Error("Vercel deployment lookup returned HTTP " + response.status + ".")
-      return response.json()
+        throw apiFailure(
+          "Vercel project API request",
+          { ...body?.error, status: response.status },
+          secrets,
+        )
+      return body
     }
+    const lookup = (host) => vercelRequest("/v13/deployments/" + encodeURIComponent(host))
     async function checkBranch(sha) {
       const response = await fetch(
         "https://api.github.com/repos/" + repository + "/git/ref/heads/" + previewTarget.branch,
@@ -232,6 +309,7 @@ async function run() {
       }
     }
 
+    let useProjectApi = false
     const deployment = await publishPreview({
       sha: GITHUB_SHA,
       checkBranch,
@@ -241,21 +319,32 @@ async function run() {
         const archive = join(scratch, "source.tar")
         await execFile("git", ["archive", "--format=tar", "--output=" + archive, sha])
         await execFile("tar", ["-xf", archive, "-C", source])
-        const output = await cli([
-          "deploy",
-          ".",
-          "--project",
-          projectId,
-          "--environment",
-          "preview",
-          "--yes",
-          "--build-env",
-          "PACHYLAB_PREVIEW_REVISION=" + sha,
-          "--meta",
-          "pachylabRevision=" + sha,
-          "--meta",
-          "pachylabBranch=" + previewTarget.branch,
-        ])
+        let output
+        try {
+          output = await cli([
+            "deploy",
+            ".",
+            "--project",
+            projectId,
+            "--environment",
+            "preview",
+            "--yes",
+            "--build-env",
+            "PACHYLAB_PREVIEW_REVISION=" + sha,
+            "--meta",
+            "pachylabRevision=" + sha,
+            "--meta",
+            "pachylabBranch=" + previewTarget.branch,
+          ])
+        } catch (error) {
+          if (error.code !== "VERCEL_CLI_USER_NOT_FOUND") throw error
+          console.warn(error.message)
+          console.log(
+            "Retrying the project-scoped Preview deploy through the Vercel Deployments API.",
+          )
+          useProjectApi = true
+          return stageWithProjectApi({ source, sha, token: VERCEL_TOKEN, lookup, secrets })
+        }
         const url = output
           .split(/\r?\n/)
           .reverse()
@@ -265,7 +354,10 @@ async function run() {
         if (!url) throw new Error("Vercel did not return the expected Preview URL.")
         return lookup(new URL(url.trim()).hostname)
       },
-      assign: (candidate) => cli(["alias", "set", candidate.url, alias]),
+      assign: (candidate) =>
+        useProjectApi
+          ? vercelRequest("/v2/deployments/" + trustedPreview(candidate).id + "/aliases", { alias })
+          : cli(["alias", "set", candidate.url, alias]),
     })
     console.log(
       "Verified " + GITHUB_SHA + " on " + previewTarget.blogOrigin + " (" + deployment.id + ").",

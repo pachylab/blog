@@ -2,7 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { publication } from "../tools/web/publication.mjs"
 import { previewTarget, gitRoot } from "../tools/web/targets.mjs"
-import { checkSite, describeCliFailure, publishPreview } from "../tools/web/vercel-ci/deploy.mjs"
+import {
+  checkSite,
+  cliAccountUnavailable,
+  describeCliFailure,
+  publishPreview,
+} from "../tools/web/vercel-ci/deploy.mjs"
 
 const sha = "a".repeat(40)
 const previousSha = "b".repeat(40)
@@ -191,4 +196,15 @@ test("CLI failure reads structured stdout and reports spawn failures", () => {
   assert.match(result, /Unknown environment preview/)
   assert.doesNotMatch(result, /must-not-be-logged/)
   assert.match(describeCliFailure("alias set", { code: "ENOENT" }), /ENOENT, type: process/)
+})
+
+test("only the CLI startup account lookup error enables the project API retry", () => {
+  const startupError = {
+    code: 1,
+    stderr: "Error: Not able to load user because of unexpected error: User not found. (404)",
+  }
+  assert.ok(cliAccountUnavailable(startupError))
+  assert.match(describeCliFailure("deploy .", startupError), /exit 1, type: account-lookup/)
+  assert.ok(!cliAccountUnavailable({ stderr: "Error: Deployment not found (404)" }))
+  assert.ok(!cliAccountUnavailable({ stderr: "Error: Could not deploy: User not found (404)" }))
 })
