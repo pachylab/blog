@@ -1,4 +1,5 @@
 import { categoryForFile, sourceForFile } from "../content/registry.mjs"
+import { validateAuthorMarkdown } from "../content/validate.mjs"
 import { startEditor } from "./admin/editor.js"
 import { renderMarkdown } from "./markdown.mjs"
 
@@ -42,9 +43,50 @@ flowchart LR
 ]
 const localAttachments = new Map()
 const config = JSON.parse(document.getElementById("demo-content-config").textContent)
+const templateKey = "pachylab-demo-v2:templates"
+function demoCatalog() {
+  let saved
+  try {
+    saved = JSON.parse(sessionStorage.getItem(templateKey))
+  } catch {
+    // Browsers that block storage can still open the built-in examples.
+  }
+  return {
+    ...config,
+    templateRevision: saved?.revision ?? null,
+    overrides: saved?.templates ?? {},
+    researchTemplates: { ...config.researchTemplates, ...saved?.templates },
+  }
+}
 
 async function demoApi(action, { query, data } = {}) {
-  if (action === "registry") return config
+  if (action === "registry") return demoCatalog()
+  if (action === "template") {
+    const current = demoCatalog()
+    if (!config.documentTypes.includes(data.type)) throw new Error("템플릿 유형을 선택하세요.")
+    if (data.expectedRevision !== current.templateRevision) {
+      const error = new Error("이 탭에 저장된 템플릿이 바뀌었습니다.")
+      error.status = 409
+      throw error
+    }
+    const revision = crypto.randomUUID()
+    validateAuthorMarkdown(data.body, { file: data.type })
+    const templates = {
+      ...current.overrides,
+      [data.type]: { title: data.title, body: data.body },
+    }
+    try {
+      sessionStorage.setItem(templateKey, JSON.stringify({ revision, templates }))
+    } catch {
+      throw new Error(
+        "이 탭의 브라우저 저장소에 템플릿을 저장하지 못했습니다. 입력한 내용은 그대로 있습니다.",
+      )
+    }
+    return {
+      templateRevision: revision,
+      researchTemplates: { ...config.researchTemplates, ...templates },
+    }
+  }
   if (action === "sample") return examples[0]
   if (action === "notes") {
     const search = query.q.toLocaleLowerCase("ko")

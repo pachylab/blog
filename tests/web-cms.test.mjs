@@ -129,7 +129,8 @@ test("unconfigured CMS cannot issue sessions or publish", async () => {
 
 test("CMS checks OAuth state, account, repo scope, cookie expiry and write origin", async () => {
   let now = 1_790_000_000_000
-  const handler = createAdmin({ env, now: () => now, request: mockAuth(user) })
+  const account = { ...user }
+  const handler = createAdmin({ env, now: () => now, request: mockAuth(account) })
   const flow = await begin(handler)
   const invalid = await call(handler, "/api/admin?code=example&state=wrong", {
     cookie: flow.cookie,
@@ -161,6 +162,12 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
     (await call(handler, "/api/admin?action=publish", { method: "POST", body: {} })).status,
     401,
   )
+  const saveTemplate = (options) =>
+    call(handler, "/api/admin?action=template", { method: "POST", body: {}, ...options })
+  assert.equal((await saveTemplate({})).status, 401)
+  assert.equal((await saveTemplate({ cookie, origin: "https://invalid.example" })).status, 403)
+  account.id++
+  assert.equal((await saveTemplate({ cookie })).status, 403)
   const logout = await call(handler, "/api/admin?action=logout", {
     method: "POST",
     cookie,

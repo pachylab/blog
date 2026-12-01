@@ -198,6 +198,14 @@ test("local editor gates writes, checks revisions, and keeps content after build
   const structure = await (await get("structure")).json()
   assert.ok(structure.templates.experiment.body.includes("가설"))
   assert.ok(structure.registry.categories.some((entry) => entry.id === "sensors"))
+  const template = { title: "실험 절차", body: "## 준비물\n\n준비  \r\n측정\n" }
+  await writeFile(
+    path.join(root, "content-templates.json"),
+    JSON.stringify({ experiment: template }),
+  )
+  const refreshedTemplates = (await (await get("structure")).json()).templates
+  assert.deepEqual(refreshedTemplates.experiment, template)
+  assert.deepEqual(refreshedTemplates.concept, structure.templates.concept)
   const local = await request("save", {
     ...note,
     category: "sensors",

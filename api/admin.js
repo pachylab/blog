@@ -12,6 +12,7 @@ import {
   publish,
 } from "../tools/web/content.mjs"
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
+import { changeTemplate } from "../tools/web/online-templates.mjs"
 import { createGitContentStore } from "../tools/web/git-content-store.mjs"
 import { readRegistry } from "../tools/web/registry-state.mjs"
 import { ContentValidationError } from "../tools/web/cms-error.mjs"
@@ -163,6 +164,11 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
             ? await changeStructure(api, input, target)
             : await changeDocument(api, input, target, action)
         return respond(res, 200, result)
+      }
+      if (req.method === "POST" && action === "template") {
+        const input = await json(req)
+        await verifyWriter(api, session, config)
+        return respond(res, 200, await changeTemplate(api, input, target))
       }
       if (req.method === "POST" && action === "publish") {
         const input = await json(req)

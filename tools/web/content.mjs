@@ -29,7 +29,7 @@ const maxMarkdown = maxDocumentBytes
 const maxAssets = 2_900_000
 const maxImage = 2_000_000
 
-function asContentError(error) {
+export function asContentError(error) {
   if (!(error instanceof ContentIssue)) return error
   const problem = new ContentValidationError(error.status, error.message)
   problem.issue = { file: error.file, line: error.line, rule: error.rule }

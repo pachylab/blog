@@ -1,12 +1,7 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { visit } from "unist-util-visit"
-import {
-  documentTypes,
-  legacyDocumentId,
-  researchTemplates,
-  validateMetadata,
-} from "../content/metadata.mjs"
+import { documentTypes, legacyDocumentId, validateMetadata } from "../content/metadata.mjs"
 import {
   categoryForFile,
   isCategoryVisible,
@@ -28,21 +23,27 @@ import {
 } from "./content.mjs"
 import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
+import { readTemplates } from "./online-templates.mjs"
 import { parser } from "./markdown.mjs"
 import { previewTarget, productionTarget, repository, repositoryId } from "./targets.mjs"
 
 const jsonBlob = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n").toString("base64")
 const file = (path, sha) => ({ path, mode: "100644", type: "blob", sha })
-const structureResult = (state) => ({
-  registry: state.registry,
-  revision: state.revision,
-  head: state.head,
-  documentTypes,
-  researchTemplates,
-})
+async function structureResult(store, state) {
+  const { researchTemplates, templateRevision } = await readTemplates(store, state.entries)
+  return {
+    registry: state.registry,
+    revision: state.revision,
+    head: state.head,
+    documentTypes,
+    researchTemplates,
+    templateRevision,
+  }
+}
 
 export async function getStructure(api, target) {
-  return structureResult(await readRegistry(createGitContentStore(api, target)))
+  const store = createGitContentStore(api, target)
+  return structureResult(store, await readRegistry(store))
 }
 
 function confirmPlan(state, input, plan) {
@@ -241,9 +242,10 @@ export async function changeStructure(api, input, target) {
   const preview = confirmPlan(state, input, plan)
   if (preview) return preview
   assertTreeParents(registryPath, state.entries)
+  const structure = await structureResult(store, state)
   const revision = await store.createBlob(jsonBlob(next))
   const saved = await store.commit(state, [file(registryPath, revision)], "Update content registry")
-  return { ...saved, ...structureResult({ registry: next, revision, head: saved.sha }) }
+  return { ...saved, ...structure, registry: next, revision, head: saved.sha }
 }
 
 function linkKey(value) {

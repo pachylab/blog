@@ -9,7 +9,7 @@ export function validateAuthorMarkdown(body, { file, lineOffset } = {}) {
   if (typeof body !== "string" || !body.isWellFormed() || body.includes("\0")) {
     throw new ContentIssue("encoding", "본문을 유효한 UTF-8 텍스트로 입력하세요.", { file })
   }
-  if (Buffer.byteLength(body, "utf8") > maxDocumentBytes) {
+  if (new TextEncoder().encode(body).length > maxDocumentBytes) {
     throw new ContentIssue(
       "size",
       "본문은 250,000바이트까지 저장할 수 있습니다. 긴 글은 나누어 저장하세요.",

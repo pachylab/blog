@@ -136,3 +136,11 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 수정 전후 같은 글을 격리 Chromium에서 열어 측정했다. 2048px 창에서 글을 열었을 때 입력란은 513→1934px, 나란히 보기의 두 영역은 각각 513→961px였다. 1440px에서는 기본 입력란이 469→1326px로 넓어졌고, 390px 모바일 입력란은 338px였다. 키보드 선택, 저장 전 전환 취소, 글 읽기 실패, 검색·본문·첨부 유지, 임시 글 복구를 브라우저에서 확인했다. 배포 SHA와 화면 캡처는 해당 Preview 검증 실행의 버전 표식과 `pachylab-remote-browser` 아티팩트에서 대조할 수 있다. [Preview Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
 
 **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0. 격리 관리자와 빌드한 체험 화면의 Chromium 검사도 종료 코드 0이었다. 콘텐츠 트리는 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`로 기준 커밋과 일치한다.
+
+### W06 관리자 공용 글 템플릿 편집
+
+개발 기준 `baecf0129129266076e14dd5f6bd5abfcd97e2dc`에서 기존 9개 문서 유형의 기본 제목과 Markdown 본문을 편집기에 연결했다. Preview는 인증된 관리자의 변경을 고정 파일 `content-templates.json`에 한 커밋으로 저장한다. 초기 설정은 빈 객체이며 기존 기본값을 사용한다. [관리 방법](docs/specifications/CMS_SPEC.md#공용-글-템플릿)
+
+- **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(135/135), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0. 원래 글과 첨부의 Git 트리는 기준 커밋과 같다.
+- **PASS** 격리 관리자 API와 Chromium에서 저장, 새로고침, 새 글에 삽입 및 저장, 두 번째 탭의 충돌과 편집본 보존을 검증했다. 로컬 편집기는 체크아웃에 새 설정이 반영되면 같은 템플릿을 읽었다. 닫힌 운영 PR의 중복 요청을 재현해 오류 처리와 회귀 검사를 추가했다.
+- **NOT_RUN** 실제 관리자 계정으로 공용 템플릿을 바꾸는 시험과 운영 발행. 배포된 체험 화면의 PC·모바일 검증과 화면 캡처는 해당 커밋의 실행에서 확인할 수 있다. [Preview Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)

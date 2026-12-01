@@ -1,10 +1,18 @@
 import { documentTypes, researchTemplates } from "../content/metadata.mjs"
+import typeDefinitions from "../content/document-types.json" with { type: "json" }
 import { registry } from "../content/registry.mjs"
 
-export function renderAdminPage({ demo = false, production = false } = {}) {
+export function renderAdminPage({
+  demo = false,
+  production = false,
+  templates = researchTemplates,
+} = {}) {
   const blog = production ? "https://pachylab.github.io/blog/" : "/blog/"
   const demoConfig = demo
-    ? JSON.stringify({ registry, documentTypes, researchTemplates }).replaceAll("<", "\\u003c")
+    ? JSON.stringify({ registry, documentTypes, researchTemplates: templates }).replaceAll(
+        "<",
+        "\\u003c",
+      )
     : ""
   return `<!doctype html>
 <html lang="ko">
@@ -32,7 +40,7 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
     </header>
     <main>
       <p id="status" role="status" aria-live="polite"></p>
-      ${demo ? '<p class="demo-banner">편집기 체험 · 예제와 이 탭에 저장한 임시 글만 사용할 수 있습니다. GitHub 저장과 발행은 비활성화되어 있습니다.</p>' : ""}
+      ${demo ? '<p class="demo-banner">편집기 체험 · 예제 글과 템플릿을 이 탭에서 수정할 수 있습니다. GitHub 저장과 발행은 비활성화되어 있습니다.</p>' : ""}
       <section id="login" ${demo ? "hidden" : ""}>
         <h1>관리자 로그인</h1>
         <p id="notice">로그인 설정을 확인하는 중입니다.</p>
@@ -121,6 +129,32 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
             <h2 id="editor-heading" tabindex="-1">새 글 작성</h2>
             <button id="toggle-library" type="button" aria-controls="library" aria-expanded="true">글 목록 숨기기</button>
           </div>
+          <details id="template-panel">
+            <summary>글 템플릿 관리</summary>
+            <p class="muted">${demo ? "체험용 변경은 이 탭에 저장됩니다." : production ? "운영 템플릿은 GitHub 검토 요청이 병합된 뒤 적용됩니다." : "저장하면 공개 GitHub 개발 브랜치의 공용 템플릿이 바뀝니다."} 저장한 템플릿은 문서 메타데이터에서 글에 삽입할 수 있습니다.</p>
+            <form id="template-form">
+              <fieldset id="template-fields" aria-label="글 템플릿 수정">
+                <div class="template-info">
+                  <label>템플릿 유형 <select id="template-type">${Object.entries(typeDefinitions)
+                    .map(([id, { label }]) => `<option value="${id}">${label}</option>`)
+                    .join("")}</select></label>
+                  <label>템플릿 기본 제목 <input id="template-title" maxlength="160" required /></label>
+                </div>
+                <label>템플릿 본문 (Markdown) <textarea id="template-body" rows="10" maxlength="250000" spellcheck="false" required></textarea></label>
+                <div class="actions">
+                  <button id="template-save" type="submit" disabled>${demo ? "이 탭에 저장" : production ? "템플릿 검토 요청" : "공용 템플릿 저장"}</button>
+                  <button id="template-reload" type="button">저장된 템플릿 다시 불러오기</button>
+                </div>
+                <div class="conflict" id="template-conflict" hidden>
+                  <label>저장소의 최신 제목 <input id="template-latest-title" readonly /></label>
+                  <label>저장소의 최신 본문 <textarea id="template-latest-body" rows="6" readonly></textarea></label>
+                  <button id="template-rebase" type="button">비교한 편집본으로 계속</button>
+                </div>
+              </fieldset>
+              <p id="template-status" role="status" aria-live="polite"></p>
+              <a id="template-review" hidden>GitHub에서 검토 요청 열기</a>
+            </form>
+          </details>
           <form id="note-form">
             <fieldset id="editor-fields" aria-labelledby="editor-heading">
               <label>제목 <input id="title" required maxlength="160" /></label>
