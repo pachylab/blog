@@ -1,5 +1,5 @@
-# CMS 범위
+# 문서 이동 안내
 
-상태 **RECONSTRUCTED**.
+현행 기준: [새 문서](docs/specifications/CMS_SPEC.md).
 
-Phase 0은 Git 기반 Markdown 편집, 작성자 검토, 빌드 검증으로 충분하다. 향후 편집 UI 검토 기준은 초안과 게시 상태, 허용된 첨부파일, 링크 미리보기, 변경 이력, 작성자 승인, 공개 대상과 백업의 경계다. UI, 서버, 추가 계정은 이 단계에서 구축하지 않는다.
+이전 원문은 [스냅샷](docs/archive/phase-0/snapshot/CMS_SPEC.md)에 보존했다. 이 경로는 기존 링크 호환을 위한 진입점이다.
