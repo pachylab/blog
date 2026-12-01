@@ -1,11 +1,22 @@
 const field = (id) => document.getElementById(id)
 const loginErrors = new Map([
   ["restart", "로그인 요청을 확인할 수 없습니다. 이 화면에서 GitHub 로그인을 다시 시작하세요."],
+  ["code", "GitHub가 이 인증 코드를 거부했습니다. 이 화면에서 새 로그인을 시작하세요."],
   ["cancelled", "GitHub 로그인이 취소되었습니다. 이 화면에서 다시 로그인할 수 있습니다."],
   ["account", "이 GitHub 계정은 관리자 목록에 없습니다. 허용된 계정으로 다시 로그인하세요."],
   ["repository", "이 GitHub 계정에 pachylab/blog 저장소 편집 권한이 필요합니다."],
   ["installation", "GitHub App이 pachylab/blog 한 곳에 설치되어 있는지와 권한을 확인하세요."],
-  ["exchange", "GitHub 인증 코드 교환에 실패했습니다. 반복되면 GitHub App 설정을 확인하세요."],
+  [
+    "credentials",
+    "GitHub가 앱 인증정보를 거부했습니다. 이 배포의 Vercel 환경변수에 같은 GitHub App의 Client ID와 유효한 Client Secret을 설정한 뒤 다시 배포하세요.",
+  ],
+  [
+    "callback",
+    "GitHub App의 Callback URL을 이 관리자 페이지 주소와 일치시키세요. 주소 끝은 /api/admin입니다.",
+  ],
+  ["email", "GitHub 계정 설정에서 기본 이메일 주소 인증을 마친 뒤 다시 로그인하세요."],
+  ["upstream", "GitHub의 인증 응답을 확인할 수 없습니다. 잠시 후 이 화면에서 다시 로그인하세요."],
+  ["exchange", "GitHub가 인증 코드 교환 요청을 거부했습니다. 이 화면에서 새 로그인을 시작하세요."],
   ["token", "GitHub App 설정에서 사용자 액세스 토큰 만료를 활성화하세요."],
   ["auth", "GitHub 로그인을 완료할 수 없습니다. 다시 시도하세요."],
 ])

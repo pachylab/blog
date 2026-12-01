@@ -193,6 +193,24 @@ try {
     await admin.getByRole("status").filter({ hasText: "GitHub 로그인이 취소되었습니다." }).waitFor()
     await admin.getByRole("link", { name: "GitHub로 로그인" }).waitFor()
     report.checks.admin.cancellationReturnsToLogin = true
+
+    // Cancellation stops before the token endpoint. A fresh flow with an unissued
+    // code exercises its failure response without authenticating a GitHub user.
+    const fresh = await admin.request.get(origin + "/api/admin?action=login", { maxRedirects: 0 })
+    assert.equal(fresh.status(), 303)
+    const state = new URL(fresh.headers().location).searchParams.get("state")
+    assert.ok(state)
+    const rejected = await admin.request.get(origin + "/api/admin", {
+      params: { state, code: "unissued-preview-verification-code" },
+      maxRedirects: 0,
+    })
+    assert.equal(rejected.status(), 303)
+    const reason = new URL(rejected.headers().location, origin).searchParams.get("login_error")
+    const exchangeReasons = ["code", "credentials", "callback", "email", "upstream", "exchange"]
+    assert.ok(exchangeReasons.includes(reason), "Expected a safe code exchange failure")
+    report.checks.admin.unissuedCodeResult = reason
+    const afterRejection = await admin.request.get(origin + "/api/admin?action=session")
+    assert.equal((await afterRejection.json()).authorized, false)
   }
   const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
   observe(demo)
@@ -214,6 +232,9 @@ try {
   assert.deepEqual(report.pageErrors, [])
   assert.deepEqual(report.failures, [])
   assert.deepEqual(report.consoleErrors, [])
+  if (report.checks.admin.unissuedCodeResult) {
+    assert.equal(report.checks.admin.unissuedCodeResult, "code", "GitHub Preview exchange check")
+  }
 } catch (error) {
   report.error = error.message
   throw error

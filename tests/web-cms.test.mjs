@@ -59,9 +59,8 @@ function mockAuth(account, hooks = {}) {
     if (url === "https://github.com/login/oauth/access_token") {
       assert.equal(options.body.get("repository_id"), String(repositoryId))
       assert.ok(options.body.get("code_verifier"))
-      return response(
-        hooks.exchange ?? { access_token: "ghu_testOnly", expires_in: 28800, scope: "" },
-      )
+      hooks.inspectExchange?.(options.body)
+      return response({ access_token: "ghu_testOnly", expires_in: 28800, scope: "" })
     }
     const path = new URL(url).pathname
     if (path === "/user") return response(account)
@@ -102,10 +101,12 @@ async function begin(handler) {
   assert.match(start.headers.get("set-cookie"), /HttpOnly; Secure; SameSite=Lax/)
   const location = new URL(start.headers.get("location"))
   assert.equal(location.origin, "https://github.com")
+  assert.equal(location.searchParams.get("client_id"), env.PACHYLAB_GITHUB_APP_CLIENT_ID)
   assert.equal(location.searchParams.get("code_challenge_method"), "S256")
   assert.equal(location.searchParams.get("redirect_uri"), origin + "/api/admin")
   return {
     state: location.searchParams.get("state"),
+    challenge: location.searchParams.get("code_challenge"),
     cookie: start.headers.get("set-cookie").split(";")[0],
   }
 }
@@ -205,11 +206,18 @@ test("OAuth cancellation and stale callbacks return the login page without a red
   }
 })
 
-test("OAuth exchange errors use a fixed retry message without forwarding provider data", async () => {
+test("OAuth exchange trims pasted app credentials and preserves repository scope and PKCE", async () => {
+  let fields
   const handler = createAdmin({
-    env,
+    env: {
+      ...env,
+      PACHYLAB_GITHUB_APP_CLIENT_ID: " test-client-id\n",
+      PACHYLAB_GITHUB_APP_CLIENT_SECRET: "\ttest-client-secret\r\n",
+    },
     request: mockAuth(user, {
-      exchange: { error: "incorrect_client_credentials", error_description: "PRIVATE_DETAIL" },
+      inspectExchange: (body) => {
+        fields = body
+      },
     }),
   })
   const flow = await begin(handler)
@@ -217,8 +225,70 @@ test("OAuth exchange errors use a fixed retry message without forwarding provide
     cookie: flow.cookie,
   })
   assert.equal(callback.status, 303)
-  assert.equal(callback.headers.get("location"), "/api/admin?login_error=exchange")
-  assert.equal(callback.body, undefined)
+  assert.equal(callback.headers.get("location"), "/api/admin")
+  assert.equal(fields.get("client_id"), env.PACHYLAB_GITHUB_APP_CLIENT_ID)
+  assert.equal(fields.get("client_secret"), env.PACHYLAB_GITHUB_APP_CLIENT_SECRET)
+  assert.equal(fields.get("repository_id"), String(repositoryId))
+  assert.equal(fields.get("redirect_uri"), origin + "/api/admin")
+  assert.equal(
+    createHash("sha256").update(fields.get("code_verifier")).digest("base64url"),
+    flow.challenge,
+  )
+})
+
+test("OAuth exchange failures expose only fixed reasons and do not issue a session", async (t) => {
+  const warning = t.mock.method(console, "warn", () => {})
+  const provider = (error, status) =>
+    response({ error, error_description: "PRIVATE_DETAIL" }, status)
+  const failures = [
+    [provider("incorrect_client_credentials", 200), "credentials"],
+    [provider("incorrect_client_credentials", 401), "credentials"],
+    [provider("redirect_uri_mismatch", 400), "callback"],
+    [provider("bad_verification_code", 200), "code"],
+    [provider("invalid_grant", 400), "code"],
+    [provider("unverified_user_email", 403), "email"],
+    [provider("PRIVATE_PROVIDER_ERROR", 400), "exchange"],
+    [new Response("PRIVATE_DETAIL", { status: 502 }), "upstream"],
+    [new Response(null, { status: 429 }), "upstream"],
+    [new Response("PRIVATE_DETAIL", { status: 200 }), "upstream"],
+    [new Error("PRIVATE_NETWORK_DETAIL"), "upstream"],
+  ]
+  for (const [upstream, reason] of failures) {
+    const destinations = []
+    const handler = createAdmin({
+      env,
+      request: async (url) => {
+        destinations.push(url)
+        if (upstream instanceof Error) throw upstream
+        return upstream
+      },
+    })
+    const flow = await begin(handler)
+    const callback = await call(handler, "/api/admin?code=PRIVATE_CODE&state=" + flow.state, {
+      cookie: flow.cookie,
+    })
+    assert.deepEqual(destinations, ["https://github.com/login/oauth/access_token"])
+    assert.equal(callback.status, 303)
+    assert.equal(callback.headers.get("location"), "/api/admin?login_error=" + reason)
+    assert.match(callback.headers.get("set-cookie"), /^__Host-pachylab_oauth=;.*Max-Age=0$/)
+    assert.equal(callback.body, undefined)
+    const logged = JSON.stringify(warning.mock.calls.at(-1)?.arguments)
+    assert.ok(logged.includes(reason))
+    assert.ok(
+      logged.includes(
+        upstream instanceof Response ? "HTTP " + upstream.status : "no HTTP response",
+      ),
+    )
+    for (const secret of [
+      "PRIVATE_",
+      env.PACHYLAB_GITHUB_APP_CLIENT_SECRET,
+      flow.state,
+      flow.cookie,
+    ]) {
+      assert.ok(!logged.includes(secret))
+    }
+  }
+  assert.equal(warning.mock.callCount(), failures.length)
 })
 
 test("publish uses one Git commit for Markdown and referenced attachments and refuses stale edits", async () => {

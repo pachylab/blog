@@ -13,6 +13,13 @@ export const sessionCookie = "__Host-pachylab_session"
 export const oauthCookie = "__Host-pachylab_oauth"
 const sessionSeconds = 3600
 const authorizationSeconds = 600
+const exchangeReasons = new Map([
+  ["incorrect_client_credentials", "credentials"],
+  ["redirect_uri_mismatch", "callback"],
+  ["bad_verification_code", "code"],
+  ["invalid_grant", "code"],
+  ["unverified_user_email", "email"],
+])
 
 export class OAuthError extends CmsError {
   constructor(status, message, reason) {
@@ -22,8 +29,8 @@ export class OAuthError extends CmsError {
 }
 
 export function readConfig(env) {
-  const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID
-  const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET
+  const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID?.trim()
+  const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET?.trim()
   const secret = env.PACHYLAB_CMS_SESSION_KEY
   const target = deploymentTarget(env)
   if (!target || !clientId || !clientSecret || !secret) return null
@@ -148,6 +155,45 @@ async function assertRepositoryAccess(api, target) {
   }
 }
 
+function exchangeFailure(reason, status) {
+  const http = Number.isInteger(status) ? "HTTP " + status : "no HTTP response"
+  console.warn("GitHub OAuth exchange failed (" + reason + ", " + http + ").")
+  return new OAuthError(401, "GitHub 인증 코드 교환에 실패했습니다.", reason)
+}
+
+async function exchangeCode(fields, request) {
+  let response
+  let result
+  try {
+    response = await request(loginEndpoint + "access_token", {
+      method: "POST",
+      body: fields,
+      headers: { Accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(12_000),
+    })
+    result = await response.json()
+  } catch {
+    throw exchangeFailure("upstream", response?.status)
+  }
+  if (
+    response.status === 429 ||
+    response.status >= 500 ||
+    !result ||
+    typeof result !== "object" ||
+    Array.isArray(result)
+  ) {
+    throw exchangeFailure("upstream", response.status)
+  }
+  if (!response.ok || Object.hasOwn(result, "error")) {
+    throw exchangeFailure(exchangeReasons.get(result.error) ?? "exchange", response.status)
+  }
+  if (typeof result.access_token !== "string" || !result.access_token) {
+    throw exchangeFailure("upstream", response.status)
+  }
+  return result
+}
+
 export async function oauthCallback(req, url, config, now, request) {
   const prior = unseal(req, config, oauthCookie, now)
   const code = url.searchParams.get("code")
@@ -169,17 +215,7 @@ export async function oauthCallback(req, url, config, now, request) {
     redirect_uri: callbackUrl(config),
     repository_id: String(repositoryId),
   })
-  const response = await request(loginEndpoint + "access_token", {
-    method: "POST",
-    body: fields,
-    headers: { Accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(12_000),
-  })
-  const result = response.ok ? await response.json() : null
-  if (!result || result.error) {
-    throw new OAuthError(401, "GitHub 인증 코드 교환에 실패했습니다.", "exchange")
-  }
+  const result = await exchangeCode(fields, request)
   if (
     !/^ghu_[a-zA-Z0-9_]+$/.test(result.access_token ?? "") ||
     !Number.isInteger(result.expires_in) ||
