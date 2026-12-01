@@ -17,7 +17,8 @@ export function readConfig(env) {
   const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID
   const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET
   const secret = env.PACHYLAB_CMS_SESSION_KEY
-  const text = env.PACHYLAB_WEB_ORIGIN ?? "https://pachylab-blog-preview.vercel.app"
+  const text =
+    env.PACHYLAB_WEB_ORIGIN ?? "https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
   if (!clientId || !clientSecret || !secret || !text) return null
   try {
     const url = new URL(text)

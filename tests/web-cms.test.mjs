@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { createAdmin } from "../api/admin.js"
-import { attachment, publication, publish, repositoryId } from "../tools/web/content.mjs"
+import { attachment, preview, publication, publish, repositoryId } from "../tools/web/content.mjs"
 
-const origin = "https://pachylab-blog-preview.vercel.app"
+const origin = "https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
 const SHA_A = "a".repeat(40)
 const SHA_B = "b".repeat(40)
 const SHA_C = "c".repeat(40)
@@ -265,4 +265,17 @@ test("publication waits for Actions, the exact deployed revision and actual HTML
     state: "published",
     url: origin + "/blog/physical-ai/robot",
   })
+})
+
+test("preview renders code, KaTeX, and locally attached image bytes", async () => {
+  const note = { category: "physical-ai", slug: "sensor", images: [png] }
+  const image = attachment({ ...note, bytes: png })
+  const result = await preview({
+    ...note,
+    markdown:
+      "## Sensor\n\n$E=mc^2$\n\n~~~js\nconst gain = 2\n~~~\n\n![sensor](" + image.relative + ")",
+  })
+  assert.match(result.html, /class="language-js"/)
+  assert.match(result.html, /class="katex"/)
+  assert.match(result.html, /data:image\/png;base64,/)
 })

@@ -1,15 +1,15 @@
 # 온라인 미리보기와 CMS
 
-- 공개 읽기 https://pachylab-blog-preview.vercel.app/blog/
-- 관리자 화면 https://pachylab-blog-preview.vercel.app/admin/
+- 공개 읽기 https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/
+- 관리자 화면 https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin/
 - 개발 브랜치 `codex/mvp`. 운영 `v4`와 GitHub Pages는 기존 방식대로 유지한다.
 
 미리보기는 별도 Vercel Hobby 프로젝트이고 검색엔진에는 `noindex`를 반환한다. Quartz는 미리보기 빌드에서만 별도 baseUrl을 사용한다. 서버 함수가 설치된 GitHub App으로 관리자 권한을 확인한다. 편집기는 기존 Markdown과 중첩 경로를 읽고, 발행 요청 때 본문과 참조된 첨부를 개발 브랜치의 한 커밋에 저장한다. 이 탭에 임시 저장한 글은 GitHub에 업로드하지 않는다. 사용 중인 공개 저장소에 비공개 초안을 올리지 않는다.
 
 ## 관리자 활성화
 
-1. [GitHub App 설정](https://github.com/settings/apps/new)에서 App을 만들고 callback을 `https://pachylab-blog-preview.vercel.app/api/admin`으로 지정한다. 만료되는 사용자 토큰을 사용한다. 권한은 Contents 읽기·쓰기, Actions 읽기, Commit statuses 읽기와 자동 부여되는 Metadata 읽기로 설정한다. 설치 시 **Only select repositories**에서 `pachylab/blog` 하나를 고른다.
-2. [미리보기 프로젝트 환경 변수](https://vercel.com/pachylab/pachylab-blog-preview/settings/environment-variables)에 아래 값을 등록한다. 미리보기 프로젝트의 기본 HTTPS 주소를 서비스하는 환경에 적용하고, 네트워크 및 계정 승인 범위를 확인한다. 운영 GitHub Pages 프로젝트에는 설정할 필요가 없다.
+1. [GitHub App 설정](https://github.com/settings/apps/new)에서 App을 만들고 callback을 `https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin`으로 지정한다. 만료되는 사용자 토큰을 사용한다. 권한은 Contents 읽기·쓰기, Actions 읽기, Commit statuses 읽기와 자동 부여되는 Metadata 읽기로 설정한다. 설치 시 **Only select repositories**에서 `pachylab/blog` 하나를 고른다.
+2. [미리보기 프로젝트 환경 변수](https://vercel.com/pachylab/pachylab-blog-preview/settings/environment-variables)에 아래 값을 등록한다. Vercel **Preview**의 `codex/mvp`에만 적용한다. 운영 GitHub Pages 프로젝트에는 설정할 필요가 없다.
    - `PACHYLAB_GITHUB_APP_CLIENT_ID`에는 GitHub App의 Client ID를 저장한다.
    - `PACHYLAB_GITHUB_APP_CLIENT_SECRET`은 비밀 변수로 저장한다.
    - `PACHYLAB_CMS_SESSION_KEY`는 암호학적으로 무작위인 32바이트를 Base64URL로 인코딩한 43자 값을 비밀 변수로 저장한다.
