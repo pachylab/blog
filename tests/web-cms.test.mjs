@@ -43,7 +43,11 @@ async function call(handler, path, options = {}) {
           outgoing.set(name.toLowerCase(), value)
       },
       end(body) {
-        if (body) result.body = JSON.parse(body)
+        if (body) {
+          result.body = outgoing.get("content-type")?.startsWith("application/json")
+            ? JSON.parse(body)
+            : body
+        }
       },
     },
   )
@@ -55,7 +59,9 @@ function mockAuth(account, hooks = {}) {
     if (url === "https://github.com/login/oauth/access_token") {
       assert.equal(options.body.get("repository_id"), String(repositoryId))
       assert.ok(options.body.get("code_verifier"))
-      return response({ access_token: "ghu_testOnly", expires_in: 28800, scope: "" })
+      return response(
+        hooks.exchange ?? { access_token: "ghu_testOnly", expires_in: 28800, scope: "" },
+      )
     }
     const path = new URL(url).pathname
     if (path === "/user") return response(account)
@@ -124,7 +130,7 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
   const invalid = await call(handler, "/api/admin?code=example&state=wrong", {
     cookie: flow.cookie,
   })
-  assert.equal(invalid.headers.get("location"), "/api/admin?error=access")
+  assert.equal(invalid.headers.get("location"), "/api/admin?login_error=restart")
   const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
     cookie: flow.cookie,
   })
@@ -166,15 +172,53 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
 })
 
 test("CMS denies another account and a multi-repository installation", async () => {
-  for (const request of [mockAuth({ id: 82, login: "other" }), mockAuth(user, { totalRepos: 2 })]) {
+  for (const [reason, request] of [
+    ["account", mockAuth({ id: 82, login: "other" })],
+    ["installation", mockAuth(user, { totalRepos: 2 })],
+  ]) {
     const handler = createAdmin({ env, request })
     const flow = await begin(handler)
     const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
       cookie: flow.cookie,
     })
-    assert.equal(callback.headers.get("location"), "/api/admin?error=access")
-    assert.equal(typeof callback.headers.get("set-cookie"), "string")
+    assert.equal(callback.headers.get("location"), "/api/admin?login_error=" + reason)
+    assert.match(callback.headers.get("set-cookie"), /^__Host-pachylab_oauth=;/)
   }
+})
+
+test("OAuth cancellation and stale callbacks return the login page without a redirect loop", async () => {
+  const handler = createAdmin({ env, request: () => assert.fail("No provider request expected") })
+  const flow = await begin(handler)
+  for (const [path, reason] of [
+    ["/api/admin?error=access_denied&state=" + flow.state, "cancelled"],
+    ["/api/admin?error=access", "restart"],
+  ]) {
+    const callback = await call(handler, path, { cookie: flow.cookie })
+    assert.equal(callback.status, 303)
+    const destination = callback.headers.get("location")
+    assert.equal(destination, "/api/admin?login_error=" + reason)
+    assert.match(callback.headers.get("set-cookie"), /^__Host-pachylab_oauth=;.*Max-Age=0$/)
+    const login = await call(handler, destination)
+    assert.equal(login.status, 200)
+    assert.equal(login.headers.has("location"), false)
+    assert.match(login.body, /관리자 로그인/)
+  }
+})
+
+test("OAuth exchange errors use a fixed retry message without forwarding provider data", async () => {
+  const handler = createAdmin({
+    env,
+    request: mockAuth(user, {
+      exchange: { error: "incorrect_client_credentials", error_description: "PRIVATE_DETAIL" },
+    }),
+  })
+  const flow = await begin(handler)
+  const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
+    cookie: flow.cookie,
+  })
+  assert.equal(callback.status, 303)
+  assert.equal(callback.headers.get("location"), "/api/admin?login_error=exchange")
+  assert.equal(callback.body, undefined)
 })
 
 test("publish uses one Git commit for Markdown and referenced attachments and refuses stale edits", async () => {

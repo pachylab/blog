@@ -1,4 +1,14 @@
 const field = (id) => document.getElementById(id)
+const loginErrors = new Map([
+  ["restart", "로그인 요청을 확인할 수 없습니다. 이 화면에서 GitHub 로그인을 다시 시작하세요."],
+  ["cancelled", "GitHub 로그인이 취소되었습니다. 이 화면에서 다시 로그인할 수 있습니다."],
+  ["account", "이 GitHub 계정은 관리자 목록에 없습니다. 허용된 계정으로 다시 로그인하세요."],
+  ["repository", "이 GitHub 계정에 pachylab/blog 저장소 편집 권한이 필요합니다."],
+  ["installation", "GitHub App이 pachylab/blog 한 곳에 설치되어 있는지와 권한을 확인하세요."],
+  ["exchange", "GitHub 인증 코드 교환에 실패했습니다. 반복되면 GitHub App 설정을 확인하세요."],
+  ["token", "GitHub App 설정에서 사용자 액세스 토큰 만료를 활성화하세요."],
+  ["auth", "GitHub 로그인을 완료할 수 없습니다. 다시 시도하세요."],
+])
 const names = { "physical-ai": "Physical AI", journal: "Journal", wiki: "Wiki", "": "루트" }
 const categoryName = (category) =>
   category
@@ -478,9 +488,8 @@ export function startEditor(api, { demo = false } = {}) {
         : "GitHub App 인증 설정이 완료되면 글을 편집할 수 있습니다."
       field("login").hidden = session.authorized
       field("logout").hidden = !session.authorized
-      const error = new URLSearchParams(location.search).get("error")
-      if (error === "access") say("관리자 계정과 GitHub App 저장소 권한을 확인하세요.", true)
-      if (error === "auth") say("GitHub 로그인을 완료할 수 없습니다. 다시 시도하세요.", true)
+      const loginError = loginErrors.get(new URLSearchParams(location.search).get("login_error"))
+      if (loginError) say(loginError, true)
       if (!session.authorized) return
       lastPublication = storageRead(publicationKey) ?? storageRead("pachylab-editor-publication-v1")
     }

@@ -14,6 +14,13 @@ export const oauthCookie = "__Host-pachylab_oauth"
 const sessionSeconds = 3600
 const authorizationSeconds = 600
 
+export class OAuthError extends CmsError {
+  constructor(status, message, reason) {
+    super(status, message)
+    this.reason = reason
+  }
+}
+
 export function readConfig(env) {
   const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID
   const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET
@@ -114,7 +121,7 @@ export function oauthStart(config, now) {
 async function assertRepositoryAccess(api, target) {
   const repo = await api("/repositories/" + repositoryId)
   if (repo.id !== repositoryId || repo.full_name !== repository || !repo.permissions?.push) {
-    throw new CmsError(403, "관리자에게 이 저장소의 편집 권한이 필요합니다.")
+    throw new OAuthError(403, "관리자에게 이 저장소의 편집 권한이 필요합니다.", "repository")
   }
   const { installations } = await api("/user/installations?per_page=100")
   const own = installations?.find(
@@ -125,21 +132,34 @@ async function assertRepositoryAccess(api, target) {
       installation.permissions?.actions === "read" &&
       (target.mode !== "production" || installation.permissions?.pull_requests === "write"),
   )
-  if (!own) throw new CmsError(403, "이 저장소로 제한된 GitHub App 설치를 확인하세요.")
+  if (!own) {
+    throw new OAuthError(403, "이 저장소로 제한된 GitHub App 설치를 확인하세요.", "installation")
+  }
   const scoped = await api("/user/installations/" + Number(own.id) + "/repositories?per_page=2")
   if (
     scoped.total_count !== 1 ||
     !scoped.repositories?.some((entry) => entry.id === repositoryId)
   ) {
-    throw new CmsError(403, "GitHub App에 pachylab/blog 저장소 하나를 선택하세요.")
+    throw new OAuthError(
+      403,
+      "GitHub App에 pachylab/blog 저장소 하나를 선택하세요.",
+      "installation",
+    )
   }
 }
 
 export async function oauthCallback(req, url, config, now, request) {
   const prior = unseal(req, config, oauthCookie, now)
   const code = url.searchParams.get("code")
-  if (!prior || !code || !equals(prior.state, url.searchParams.get("state"))) {
-    throw new CmsError(403, "GitHub 로그인 요청을 다시 시작하세요.")
+  if (!prior || !equals(prior.state, url.searchParams.get("state"))) {
+    throw new OAuthError(403, "GitHub 로그인 요청을 다시 시작하세요.", "restart")
+  }
+  const providerError = url.searchParams.get("error")
+  if (providerError === "access_denied") {
+    throw new OAuthError(403, "GitHub 로그인이 취소되었습니다.", "cancelled")
+  }
+  if (providerError !== null || !code) {
+    throw new OAuthError(401, "GitHub 인증을 완료할 수 없습니다.", "auth")
   }
   const fields = new URLSearchParams({
     client_id: config.clientId,
@@ -156,20 +176,22 @@ export async function oauthCallback(req, url, config, now, request) {
     redirect: "error",
     signal: AbortSignal.timeout(12_000),
   })
-  if (!response.ok) throw new CmsError(401, "GitHub 인증을 완료할 수 없습니다.")
-  const result = await response.json()
+  const result = response.ok ? await response.json() : null
+  if (!result || result.error) {
+    throw new OAuthError(401, "GitHub 인증 코드 교환에 실패했습니다.", "exchange")
+  }
   if (
     !/^ghu_[a-zA-Z0-9_]+$/.test(result.access_token ?? "") ||
     !Number.isInteger(result.expires_in) ||
     result.expires_in <= 0 ||
     result.scope
   ) {
-    throw new CmsError(401, "만료되는 GitHub App 사용자 토큰이 필요합니다.")
+    throw new OAuthError(401, "만료되는 GitHub App 사용자 토큰이 필요합니다.", "token")
   }
   const api = github(result.access_token, request)
   const user = await api("/user")
   if (!config.adminIds.has(String(user.id)))
-    throw new CmsError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.")
+    throw new OAuthError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.", "account")
   await assertRepositoryAccess(api, config.target)
   const age = Math.min(sessionSeconds, result.expires_in)
   const value = seal(config, sessionCookie, {

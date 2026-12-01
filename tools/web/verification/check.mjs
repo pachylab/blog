@@ -184,6 +184,15 @@ try {
     assert.equal(authorize.origin, "https://github.com")
     assert.equal(authorize.searchParams.get("redirect_uri"), origin + "/api/admin")
     report.checks.admin.callback = origin + "/api/admin"
+    const refusal = new URL("/api/admin", origin)
+    refusal.searchParams.set("error", "access_denied")
+    refusal.searchParams.set("state", authorize.searchParams.get("state"))
+    const returned = await admin.goto(refusal.href)
+    assert.equal(returned?.status(), 200)
+    assert.equal(new URL(admin.url()).search, "?login_error=cancelled")
+    await admin.getByRole("status").filter({ hasText: "GitHub 로그인이 취소되었습니다." }).waitFor()
+    await admin.getByRole("link", { name: "GitHub로 로그인" }).waitFor()
+    report.checks.admin.cancellationReturnsToLogin = true
   }
   const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
   observe(demo)

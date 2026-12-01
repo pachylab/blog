@@ -17,6 +17,7 @@ import {
   oauthCallback,
   oauthCookie,
   oauthStart,
+  OAuthError,
   readConfig,
   revoke,
   sessionCookie,
@@ -148,8 +149,8 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       return respond(res, 404, { error: "관리자 기능을 찾을 수 없습니다." })
     } catch (error) {
       if (callback) {
-        const reason = error.status === 403 ? "access" : "auth"
-        return redirect(res, "/api/admin?error=" + reason, cookie(oauthCookie, "", 0))
+        const reason = error instanceof OAuthError ? error.reason : "auth"
+        return redirect(res, "/api/admin?login_error=" + reason, cookie(oauthCookie, "", 0))
       }
       const status = error instanceof CmsError ? error.status : 502
       if (status === 401) res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
