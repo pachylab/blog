@@ -1,8 +1,10 @@
+import { publication } from "../tools/web/publication.mjs"
+import { previewTarget } from "../tools/web/targets.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { createAdmin } from "../api/admin.js"
-import { attachment, preview, publication, publish, repositoryId } from "../tools/web/content.mjs"
+import { attachment, preview, publish, repositoryId } from "../tools/web/content.mjs"
 
 const origin = "https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
 const SHA_A = "a".repeat(40)
@@ -255,12 +257,15 @@ test("publication waits for Actions, the exact deployed revision and actual HTML
     ],
   })
   const wrongVersion = async () => response({ revision: SHA_B })
-  assert.equal((await publication(github, SHA_A, path, origin, wrongVersion)).state, "deploying")
+  assert.equal(
+    (await publication(github, { sha: SHA_A, path }, previewTarget, wrongVersion)).state,
+    "deploying",
+  )
   const live = async (url) =>
-    url.endsWith(".json")
+    new URL(url).pathname.endsWith(".json")
       ? response({ revision: SHA_A })
       : new Response(null, { headers: { "content-type": "text/html" } })
-  assert.deepEqual(await publication(github, SHA_A, path, origin, live), {
+  assert.deepEqual(await publication(github, { sha: SHA_A, path }, previewTarget, live), {
     actions: "https://github.com/pachylab/blog/actions/runs/123",
     state: "published",
     url: origin + "/blog/physical-ai/robot",

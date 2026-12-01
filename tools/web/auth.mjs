@@ -5,7 +5,8 @@ import {
   randomBytes,
   timingSafeEqual,
 } from "node:crypto"
-import { CmsError, github, repository, repositoryId } from "./content.mjs"
+import { CmsError, github } from "./content.mjs"
+import { deploymentTarget, repository, repositoryId } from "./targets.mjs"
 
 const loginEndpoint = "https://github.com/login/oauth/"
 export const sessionCookie = "__Host-pachylab_session"
@@ -17,9 +18,10 @@ export function readConfig(env) {
   const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID
   const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET
   const secret = env.PACHYLAB_CMS_SESSION_KEY
-  const text =
-    env.PACHYLAB_WEB_ORIGIN ?? "https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
-  if (!clientId || !clientSecret || !secret || !text) return null
+  const target = deploymentTarget(env)
+  if (!target || !clientId || !clientSecret || !secret) return null
+  const text = env.VERCEL_ENV ? target.adminOrigin : (env.PACHYLAB_WEB_ORIGIN ?? target.adminOrigin)
+  if (env.VERCEL_ENV && env.PACHYLAB_WEB_ORIGIN && env.PACHYLAB_WEB_ORIGIN !== text) return null
   try {
     const url = new URL(text)
     const key = Buffer.from(secret, "base64url")
@@ -32,7 +34,7 @@ export function readConfig(env) {
       !adminIds.every((id) => /^[1-9][0-9]*$/.test(id))
     )
       return null
-    return { clientId, clientSecret, key, origin: text, adminIds: new Set(adminIds) }
+    return { clientId, clientSecret, key, origin: text, target, adminIds: new Set(adminIds) }
   } catch {
     return null
   }
@@ -50,10 +52,14 @@ function tokenFrom(req, name) {
     ?.slice(prefix.length)
 }
 
-function seal(key, name, data) {
+function binding(config, name) {
+  return Buffer.from(JSON.stringify([name, config.target.mode, config.origin, config.clientId]))
+}
+
+function seal(config, name, data) {
   const nonce = randomBytes(12)
-  const cipher = createCipheriv("aes-256-gcm", key, nonce)
-  cipher.setAAD(Buffer.from(name))
+  const cipher = createCipheriv("aes-256-gcm", config.key, nonce)
+  cipher.setAAD(binding(config, name))
   const bytes = Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()])
   return Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString("base64url")
 }
@@ -64,7 +70,7 @@ function unseal(req, config, name, now) {
   try {
     const bytes = Buffer.from(value, "base64url")
     const decipher = createDecipheriv("aes-256-gcm", config.key, bytes.subarray(0, 12))
-    decipher.setAAD(Buffer.from(name))
+    decipher.setAAD(binding(config, name))
     decipher.setAuthTag(bytes.subarray(12, 28))
     const data = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]))
     return data && Number.isFinite(data.until) && data.until > now ? data : null
@@ -87,7 +93,7 @@ function callbackUrl(config) {
 export function oauthStart(config, now) {
   const state = randomBytes(24).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
-  const value = seal(config.key, oauthCookie, {
+  const value = seal(config, oauthCookie, {
     state,
     verifier,
     until: now + authorizationSeconds * 1000,
@@ -105,7 +111,7 @@ export function oauthStart(config, now) {
   }
 }
 
-async function assertRepositoryAccess(api) {
+async function assertRepositoryAccess(api, target) {
   const repo = await api("/repositories/" + repositoryId)
   if (repo.id !== repositoryId || repo.full_name !== repository || !repo.permissions?.push) {
     throw new CmsError(403, "관리자에게 이 저장소의 편집 권한이 필요합니다.")
@@ -116,7 +122,8 @@ async function assertRepositoryAccess(api) {
       installation.account?.id === repo.owner.id &&
       installation.repository_selection === "selected" &&
       installation.permissions?.contents === "write" &&
-      installation.permissions?.actions === "read",
+      installation.permissions?.actions === "read" &&
+      (target.mode !== "production" || installation.permissions?.pull_requests === "write"),
   )
   if (!own) throw new CmsError(403, "이 저장소로 제한된 GitHub App 설치를 확인하세요.")
   const scoped = await api("/user/installations/" + Number(own.id) + "/repositories?per_page=2")
@@ -163,9 +170,9 @@ export async function oauthCallback(req, url, config, now, request) {
   const user = await api("/user")
   if (!config.adminIds.has(String(user.id)))
     throw new CmsError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.")
-  await assertRepositoryAccess(api)
+  await assertRepositoryAccess(api, config.target)
   const age = Math.min(sessionSeconds, result.expires_in)
-  const value = seal(config.key, sessionCookie, {
+  const value = seal(config, sessionCookie, {
     id: user.id,
     login: String(user.login).slice(0, 80),
     token: result.access_token,
@@ -179,10 +186,10 @@ export function authorizedSession(req, config, now) {
   return session && config.adminIds.has(String(session.id)) ? session : null
 }
 
-export async function verifyWriter(api, session) {
+export async function verifyWriter(api, session, config) {
   const user = await api("/user")
   if (user.id !== session.id) throw new CmsError(403, "관리자 계정을 다시 확인하세요.")
-  await assertRepositoryAccess(api)
+  await assertRepositoryAccess(api, config.target)
 }
 
 export async function revoke(session, config, request) {

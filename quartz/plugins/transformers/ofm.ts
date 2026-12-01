@@ -28,6 +28,23 @@ import { toHtml } from "hast-util-to-html"
 import { capitalize } from "../../util/lang"
 import { PluggableList } from "unified"
 
+function elementHtml(
+  tagName: string,
+  properties: Element["properties"],
+  children: Element["children"] = [],
+): Html {
+  return { type: "html", value: toHtml({ type: "element", tagName, properties, children }) }
+}
+
+function webResource(url: string) {
+  try {
+    const protocol = new URL(url, "https://preview.invalid/").protocol
+    return protocol === "https:" || protocol === "http:"
+  } catch {
+    return false
+  }
+}
+
 export interface Options {
   comments: boolean
   highlight: boolean
@@ -230,6 +247,7 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                 if (value.startsWith("!")) {
                   const ext: string = path.extname(fp).toLowerCase()
                   const url = slugifyFilePath(fp as FilePath)
+                  if (!webResource(fp) || !webResource(url)) return SKIP
                   if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp"].includes(ext)) {
                     const match = wikilinkImageEmbedRegex.exec(alias ?? "")
                     const alt = match?.groups?.alt ?? ""
@@ -247,31 +265,31 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                       },
                     }
                   } else if ([".mp4", ".webm", ".ogv", ".mov", ".mkv"].includes(ext)) {
-                    return {
-                      type: "html",
-                      value: `<video src="${url}" controls></video>`,
-                    }
+                    return elementHtml("video", { src: url, controls: true })
                   } else if (
                     [".mp3", ".webm", ".wav", ".m4a", ".ogg", ".3gp", ".flac"].includes(ext)
                   ) {
-                    return {
-                      type: "html",
-                      value: `<audio src="${url}" controls></audio>`,
-                    }
+                    return elementHtml("audio", { src: url, controls: true })
                   } else if ([".pdf"].includes(ext)) {
-                    return {
-                      type: "html",
-                      value: `<iframe src="${url}" class="pdf"></iframe>`,
-                    }
+                    return elementHtml("iframe", { src: url, className: ["pdf"] })
                   } else {
-                    const block = anchor
-                    return {
-                      type: "html",
-                      data: { hProperties: { transclude: true } },
-                      value: `<blockquote class="transclude" data-url="${url}" data-block="${block}" data-embed-alias="${alias}"><a href="${
-                        url + anchor
-                      }" class="transclude-inner">Transclude of ${url}${block}</a></blockquote>`,
-                    }
+                    return elementHtml(
+                      "blockquote",
+                      {
+                        className: ["transclude"],
+                        dataUrl: url,
+                        dataBlock: anchor,
+                        dataEmbedAlias: alias,
+                      },
+                      [
+                        {
+                          type: "element",
+                          tagName: "a",
+                          properties: { href: url + anchor, className: ["transclude-inner"] },
+                          children: [{ type: "text", value: "Transclude of " + url + anchor }],
+                        },
+                      ],
+                    )
                   }
 
                   // otherwise, fall through to regular link
@@ -282,15 +300,15 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                   const slug = slugifyFilePath(fp as FilePath)
                   const exists = ctx.allSlugs && ctx.allSlugs.includes(slug)
                   if (!exists) {
-                    return {
-                      type: "html",
-                      value: `<a class=\"internal broken\">${alias ?? fp}</a>`,
-                    }
+                    return elementHtml("a", { className: ["internal", "broken"] }, [
+                      { type: "text", value: alias ?? fp },
+                    ])
                   }
                 }
 
                 // internal link
                 const url = fp + anchor
+                if (!webResource(url)) return SKIP
 
                 return {
                   type: "link",
@@ -311,10 +329,9 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
               highlightRegex,
               (_value: string, ...capture: string[]) => {
                 const [inner] = capture
-                return {
-                  type: "html",
-                  value: `<span class="text-highlight">${inner}</span>`,
-                }
+                return elementHtml("span", { className: ["text-highlight"] }, [
+                  { type: "text", value: inner },
+                ])
               },
             ])
           }
@@ -397,13 +414,17 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
         plugins.push(() => {
           return (tree: Root, _file) => {
             visit(tree, "image", (node, index, parent) => {
-              if (parent && index != undefined && videoExtensionRegex.test(node.url)) {
-                const newNode: Html = {
-                  type: "html",
-                  value: `<video controls src="${node.url}"></video>`,
-                }
-
-                parent.children.splice(index, 1, newNode)
+              if (
+                parent &&
+                index != undefined &&
+                videoExtensionRegex.test(node.url) &&
+                webResource(node.url)
+              ) {
+                parent.children.splice(
+                  index,
+                  1,
+                  elementHtml("video", { controls: true, src: node.url }),
+                )
                 return SKIP
               }
             })

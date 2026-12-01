@@ -1,4 +1,5 @@
-export function renderAdminPage({ demo = false } = {}) {
+export function renderAdminPage({ demo = false, production = false } = {}) {
+  const blog = production ? "https://pachylab.github.io/blog/" : "/blog/"
   return `<!doctype html>
 <html lang="ko">
   <head>
@@ -17,9 +18,9 @@ export function renderAdminPage({ demo = false } = {}) {
   </head>
   <body>
     <header class="site-header">
-      <a class="brand" href="/blog/">Pachylab</a>
+      <a class="brand" href="${blog}">Pachylab</a>
       <span>${demo ? "편집기 체험" : "글 편집기"}</span>
-      <a class="blog-link" href="/blog/">공개 블로그</a>
+      <a class="blog-link" href="${blog}">공개 블로그</a>
       <button type="button" id="logout" hidden>로그아웃</button>
     </header>
     <main>
@@ -29,7 +30,7 @@ export function renderAdminPage({ demo = false } = {}) {
         <h1>관리자 로그인</h1>
         <p id="notice">로그인 설정을 확인하는 중입니다.</p>
         <a id="github-login" href="/api/admin?action=login" hidden>GitHub로 로그인</a>
-        <a class="button-link" href="/admin-demo">편집기 체험</a>
+        ${production ? "" : '<a class="button-link" href="/admin-demo">편집기 체험</a>'}
       </section>
       <section id="workspace" hidden aria-label="글 편집">
         <aside class="dashboard" aria-labelledby="dashboard-title">
@@ -125,8 +126,8 @@ export function renderAdminPage({ demo = false } = {}) {
                 <button type="button" id="resolve-conflict" hidden>병합한 뒤 최신 버전으로 저장 기준 변경</button>
               </div>
               <div class="actions publish-actions">
-                <button type="submit" id="commit" ${demo ? "disabled" : ""}>GitHub 저장 및 발행 요청</button>
-                ${demo ? "" : '<span class="muted">저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다.</span>'}
+                <button type="submit" id="commit" ${demo ? "disabled" : ""}>${production ? "운영 발행 검토 요청" : "GitHub 저장 및 발행 요청"}</button>
+                ${demo ? "" : `<span class="muted">${production ? "글과 이미지를 공개 GitHub 검토 요청에 올립니다. 검사와 병합 후 운영 사이트에 발행됩니다." : "저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다."}</span>`}
               </div>
             </fieldset>
           </form>
@@ -135,7 +136,9 @@ export function renderAdminPage({ demo = false } = {}) {
             <p id="publish-status" aria-live="polite"></p>
             <p id="publish-sha" class="muted"></p>
             <div class="actions">
+              <a id="review-link" hidden>GitHub 검토 요청</a>
               <a id="actions-link" hidden>GitHub Actions</a>
+              <a id="deployment-link" hidden>Vercel 배포 확인</a>
               <a id="published-link" hidden>발행한 글 열기</a>
               <button type="button" id="check-publication">상태 새로고침</button>
             </div>
@@ -147,5 +150,3 @@ export function renderAdminPage({ demo = false } = {}) {
 </html>
 `
 }
-
-export const adminPage = renderAdminPage()

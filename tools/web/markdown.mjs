@@ -15,7 +15,10 @@ const renderer = unified()
   .use(remarkRehype)
   .use(rehypeKatex, { trust: false, strict: "ignore" })
 
-export async function renderMarkdown(body, { base = "/blog/", attachments = new Map() } = {}) {
+export async function renderMarkdown(
+  body,
+  { base = "/blog/", attachments = new Map(), imageOrigin } = {},
+) {
   const tree = await renderer.run(renderer.parse(body))
   visit(tree, "element", (element) => {
     // Preview links are inert so clicks cannot replace the editor's preview frame.
@@ -28,9 +31,12 @@ export async function renderMarkdown(body, { base = "/blog/", attachments = new 
       return
     }
     try {
-      const location = new URL(src, "https://preview.invalid" + base)
-      if (location.origin === "https://preview.invalid" && location.pathname.startsWith("/blog/")) {
-        element.properties.src = location.pathname + location.search
+      const location = new URL(src, (imageOrigin ?? "https://preview.invalid") + base)
+      if (
+        location.origin === (imageOrigin ?? "https://preview.invalid") &&
+        location.pathname.startsWith("/blog/")
+      ) {
+        element.properties.src = (imageOrigin ?? "") + location.pathname + location.search
         return
       }
     } catch {

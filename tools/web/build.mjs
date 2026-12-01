@@ -1,49 +1,64 @@
 import { execFileSync } from "node:child_process"
 import { build } from "esbuild"
-import { cp, mkdir, writeFile } from "node:fs/promises"
+import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { renderAdminPage } from "./admin-page.mjs"
+import { deploymentTarget, productionTarget } from "./targets.mjs"
 
-const configuredOrigin = process.env.PACHYLAB_WEB_ORIGIN
-const host =
-  process.env.VERCEL_BRANCH_URL ?? "pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
-const origin = new URL(configuredOrigin ?? "https://" + host)
-if (
-  origin.protocol !== "https:" ||
-  origin.username ||
-  origin.password ||
-  origin.pathname !== "/" ||
-  origin.search ||
-  origin.hash
-)
-  throw new Error("PACHYLAB_WEB_ORIGIN must be an HTTPS origin")
+const pages = process.argv[2] === "--pages"
+const target = pages ? productionTarget : deploymentTarget(process.env)
+if (!target) throw new Error("The CMS deployment target and Git branch do not match.")
 
-let revision = process.env.VERCEL_GIT_COMMIT_SHA
-if (!revision) {
+let revision = pages ? process.env.GITHUB_SHA : process.env.VERCEL_GIT_COMMIT_SHA
+if (pages || !revision) {
   try {
-    revision = execFileSync("git", ["rev-parse", "HEAD"], {
+    const checkout = execFileSync("git", ["rev-parse", "HEAD"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim()
-  } catch {
+    if (revision && checkout !== revision)
+      throw new Error("Checkout SHA does not match the Pages run.")
+    revision = checkout
+  } catch (error) {
+    if (pages || process.env.VERCEL_ENV) throw error
     revision = "unversioned"
   }
 }
-execFileSync(process.execPath, ["quartz/bootstrap-cli.mjs", "build", "--output", "public/blog"], {
+if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
+  throw new Error("A Git commit SHA is required for deployment.")
+}
+
+const output = pages ? "public" : "public/blog"
+const host = new URL(target.blogOrigin).host
+await rm("public", { recursive: true, force: true })
+execFileSync(process.execPath, ["quartz/bootstrap-cli.mjs", "build", "--output", output], {
   stdio: "inherit",
-  env: { ...process.env, PACHYLAB_PREVIEW_BASE_URL: origin.host + "/blog" },
+  env: { ...process.env, PACHYLAB_PREVIEW_BASE_URL: host + "/blog" },
 })
-await writeFile("public/robots.txt", "User-agent: *\nDisallow: /\n")
-await writeFile("public/blog/build-version.json", JSON.stringify({ revision }) + "\n")
-await mkdir("public/admin", { recursive: true })
-await cp("tools/web/admin", "public/admin", { recursive: true, force: true })
-await cp("tools/web/admin-frame.html", "public/admin-frame.html")
-await writeFile("public/admin-demo.html", renderAdminPage({ demo: true }))
-await build({
-  entryPoints: ["tools/web/demo-client.mjs"],
-  outfile: "public/admin/demo.js",
-  bundle: true,
-  minify: true,
-  platform: "browser",
-  format: "esm",
-  legalComments: "linked",
-})
+await writeFile(output + "/build-version.json", JSON.stringify({ revision }) + "\n")
+
+if (!pages) {
+  const production = target.mode === "production"
+  if (production) {
+    for (const name of await readdir(output)) {
+      if (!["static", "favicon.ico"].includes(name)) {
+        await rm(output + "/" + name, { recursive: true })
+      }
+    }
+  }
+  await writeFile("public/robots.txt", "User-agent: *\nDisallow: /\n")
+  await mkdir("public/admin", { recursive: true })
+  await cp("tools/web/admin", "public/admin", { recursive: true, force: true })
+  await cp("tools/web/admin-frame.html", "public/admin-frame.html")
+  if (!production) {
+    await writeFile("public/admin-demo.html", renderAdminPage({ demo: true }))
+    await build({
+      entryPoints: ["tools/web/demo-client.mjs"],
+      outfile: "public/admin/demo.js",
+      bundle: true,
+      minify: true,
+      platform: "browser",
+      format: "esm",
+      legalComments: "linked",
+    })
+  }
+}

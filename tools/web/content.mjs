@@ -4,28 +4,22 @@ import { dump, JSON_SCHEMA, load } from "js-yaml"
 import { visit } from "unist-util-visit"
 import { parser, renderMarkdown } from "./markdown.mjs"
 
-export const repository = "pachylab/blog"
-export const repositoryId = 1247492506
-export const branch = "codex/mvp"
+import { CmsError, safeSha } from "./cms-error.mjs"
+import { gitRoot as prefix, previewTarget } from "./targets.mjs"
+import { requestReview } from "./review.mjs"
+
+export { CmsError } from "./cms-error.mjs"
+export { repositoryId } from "./targets.mjs"
+
 export const maxInput = 4_200_000
-const prefix = "/repos/" + repository
-const ref = "/heads/" + branch
 const categories = new Set(["physical-ai", "wiki", "journal"])
 const ignored = new Set(["private", "templates", "meta", "_drafts", "media"])
 const component = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u
 const slug = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
-const shaPattern = /^[a-f0-9]{40}$/
 const maxMarkdown = 250_000
 const maxAssets = 2_900_000
 const maxImage = 2_000_000
 const parseOptions = { engines: { yaml: (source) => load(source, { schema: JSON_SCHEMA }) } }
-
-export class CmsError extends Error {
-  constructor(status, message) {
-    super(message)
-    this.status = status
-  }
-}
 
 export function github(token, request = fetch) {
   return async (path, method = "GET", data) => {
@@ -46,14 +40,7 @@ export function github(token, request = fetch) {
   }
 }
 
-export function safeSha(value) {
-  if (typeof value !== "string" || !shaPattern.test(value)) {
-    throw new CmsError(400, "Git 버전이 올바르지 않습니다.")
-  }
-  return value
-}
-
-function validNote(name) {
+export function validNote(name) {
   if (
     typeof name !== "string" ||
     !name.startsWith("content/") ||
@@ -104,12 +91,14 @@ function markdownBody(value, publishing = false) {
       if (node.type === "html")
         throw new CmsError(400, "게시글에는 HTML 대신 Markdown을 사용하세요.")
       if (typeof node.url === "string") {
-        const protocol = node.url
-          .trim()
-          .match(/^([a-z][a-z0-9+.-]*):/i)?.[1]
-          .toLowerCase()
-        if (protocol && !["http", "https", "mailto"].includes(protocol)) {
-          throw new CmsError(400, "링크에는 상대 주소, HTTPS 또는 이메일 주소를 사용하세요.")
+        let protocol
+        try {
+          protocol = new URL(node.url, "https://pachylab.github.io/blog/").protocol
+        } catch {
+          // Invalid URLs use the same validation error as unsupported protocols.
+        }
+        if (!["http:", "https:", "mailto:"].includes(protocol)) {
+          throw new CmsError(400, "링크에는 상대 주소, HTTP(S) 또는 이메일 주소를 사용하세요.")
         }
       }
     })
@@ -117,14 +106,55 @@ function markdownBody(value, publishing = false) {
   return value
 }
 
-const imageType = (data) => {
-  if (data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")))
+function pngComplete(data) {
+  if (
+    data.length < 46 ||
+    data.readUInt32BE(8) !== 13 ||
+    data.toString("ascii", 12, 16) !== "IHDR"
+  ) {
+    return false
+  }
+  if (!data.readUInt32BE(16) || !data.readUInt32BE(20)) return false
+  let pixels = false
+  for (let offset = 8; offset + 12 <= data.length; ) {
+    const length = data.readUInt32BE(offset)
+    const end = offset + 12 + length
+    if (end > data.length) return false
+    const kind = data.toString("ascii", offset + 4, offset + 8)
+    if (kind === "IDAT" && length > 0) pixels = true
+    if (kind === "IEND") return length === 0 && end === data.length && pixels
+    offset = end
+  }
+  return false
+}
+
+function imageType(data) {
+  if (data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) && pngComplete(data)) {
     return ["png", "image/png"]
-  if (data.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) return ["jpg", "image/jpeg"]
-  if (["GIF87a", "GIF89a"].includes(data.toString("ascii", 0, 6))) return ["gif", "image/gif"]
-  if (data.toString("ascii", 0, 4) === "RIFF" && data.toString("ascii", 8, 12) === "WEBP")
+  }
+  if (
+    data.length > 8 &&
+    data.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex")) &&
+    data.readUInt16BE(data.length - 2) === 0xffd9
+  )
+    return ["jpg", "image/jpeg"]
+  if (
+    data.length >= 14 &&
+    ["GIF87a", "GIF89a"].includes(data.toString("ascii", 0, 6)) &&
+    data.readUInt16LE(6) &&
+    data.readUInt16LE(8) &&
+    data.at(-1) === 0x3b
+  )
+    return ["gif", "image/gif"]
+  if (
+    data.length >= 20 &&
+    data.toString("ascii", 0, 4) === "RIFF" &&
+    data.readUInt32LE(4) + 8 === data.length &&
+    data.toString("ascii", 8, 12) === "WEBP" &&
+    ["VP8 ", "VP8L", "VP8X"].includes(data.toString("ascii", 12, 16))
+  )
     return ["webp", "image/webp"]
-  throw new CmsError(400, "PNG, JPEG, GIF, WebP 이미지만 업로드할 수 있습니다.")
+  throw new CmsError(400, "완전한 PNG, JPEG, GIF, WebP 이미지 파일을 선택하세요.")
 }
 
 function image(bytes, file) {
@@ -190,8 +220,8 @@ const fallbackTitle = (file) => {
   return parts.at(-1) === "index" ? parts.at(-2) : parts.at(-1)
 }
 
-async function snapshot(api) {
-  const reference = await api(prefix + "/git/ref" + ref)
+async function snapshot(api, target) {
+  const reference = await api(prefix + "/git/ref/heads/" + target.branch)
   const head = safeSha(reference.object?.sha)
   const commit = await api(prefix + "/git/commits/" + head)
   const tree = safeSha(commit.tree?.sha)
@@ -228,9 +258,9 @@ function noteDate(meta) {
   )
 }
 
-export async function listNotes(api, query = "") {
+export async function listNotes(api, query = "", target = previewTarget) {
   const search = query.trim().toLocaleLowerCase("ko").slice(0, 160)
-  const { entries } = await snapshot(api)
+  const { entries } = await snapshot(api, target)
   const files = [...entries.values()]
     .filter((entry) => regular(entry) && validNote(entry.path) && entry.size <= maxMarkdown)
     .sort((a, b) => a.path.localeCompare(b.path))
@@ -262,9 +292,9 @@ export async function listNotes(api, query = "") {
   )
 }
 
-export async function openNote(api, path) {
+export async function openNote(api, path, target = previewTarget) {
   if (!validNote(path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
-  const { entries } = await snapshot(api)
+  const { entries } = await snapshot(api, target)
   const note = await read(api, entries.get(path))
   return {
     path,
@@ -275,7 +305,7 @@ export async function openNote(api, path) {
   }
 }
 
-export async function preview(input) {
+export async function preview(input, target = previewTarget) {
   const body = markdownBody(input.markdown)
   let path
   if (input.path || input.images?.length) {
@@ -292,7 +322,11 @@ export async function preview(input) {
     }
   }
   const attachments = new Map(images(input, path).map((item) => [item.relative, item]))
-  return renderMarkdown(body, { base: postUrl(path), attachments })
+  return renderMarkdown(body, {
+    base: postUrl(path),
+    attachments,
+    imageOrigin: target.mode === "production" ? target.blogOrigin : undefined,
+  })
 }
 
 async function createBlob(api, content, encoding = "base64") {
@@ -308,7 +342,7 @@ function safeTreeParents(file, entries) {
   }
 }
 
-export async function publish(api, input, now = Date.now()) {
+export async function publish(api, input, now = Date.now(), target = previewTarget) {
   const path = notePath(input)
   const body = markdownBody(input.markdown, true)
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
@@ -317,16 +351,31 @@ export async function publish(api, input, now = Date.now()) {
   if (
     !Array.isArray(input.tags) ||
     input.tags.length > 20 ||
-    input.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.length > 48)
+    input.tags.some(
+      (tag) =>
+        typeof tag !== "string" ||
+        tag.length > 48 ||
+        !tag
+          .trim()
+          .split("/")
+          .every(
+            (part) => /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._+-]*$/u.test(part) && part === part.trim(),
+          ),
+    )
   ) {
-    throw new CmsError(400, "태그는 각각 48자, 최대 20개까지 입력하세요.")
+    throw new CmsError(400, "태그는 글자나 숫자로 시작하고 각 48자, 최대 20개까지 입력하세요.")
   }
   const references = new Set()
   visit(parser.parse(body), "image", (node) => {
     references.add(node.url)
   })
   const assets = images(input, path).filter((asset) => references.has(asset.relative))
-  const { head, tree, entries } = await snapshot(api)
+  if (target.mode === "production") {
+    const live = await api(prefix + "/branches/" + target.branch)
+    if (live.protected !== true)
+      throw new CmsError(403, "운영 브랜치의 보호 규칙을 먼저 적용하세요.")
+  }
+  const { head, tree, entries } = await snapshot(api, target)
   safeTreeParents(path, entries)
   const entry = entries.get(path)
   if (input.path && !entry) throw new CmsError(404, "편집할 기존 문서를 찾을 수 없습니다.")
@@ -370,83 +419,23 @@ export async function publish(api, input, now = Date.now()) {
   const newTree = safeSha(
     (await api(prefix + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
   )
-  const commit = safeSha(
-    (
-      await api(prefix + "/git/commits", "POST", {
-        message: "Publish " + path.slice("content/".length),
-        tree: newTree,
-        parents: [head],
-      })
-    ).sha,
-  )
+  const change = {
+    message: "Publish " + path.slice("content/".length),
+    tree: newTree,
+    parents: [head],
+  }
+  const record = { revision, path, route: postUrl(path), unchanged: false }
+  if (target.mode === "production") {
+    return { ...record, ...(await requestReview(api, target, change)) }
+  }
+  const commit = safeSha((await api(prefix + "/git/commits", "POST", change)).sha)
   try {
-    await api(prefix + "/git/refs" + ref, "PATCH", { sha: commit, force: false })
+    await api(prefix + "/git/refs/heads/" + target.branch, "PATCH", { sha: commit, force: false })
   } catch (error) {
     if ([409, 422].includes(error.status)) {
       throw new CmsError(409, "저장 중 브랜치가 업데이트됐습니다. 글을 보관한 뒤 다시 시도하세요.")
     }
     throw error
   }
-  return { sha: commit, revision, path, route: postUrl(path), unchanged: false }
-}
-
-export async function publication(api, sha, path, origin, request = fetch) {
-  safeSha(sha)
-  if (!validNote(path)) throw new CmsError(400, "게시글 주소를 확인하세요.")
-  const query = new URLSearchParams({ branch, head_sha: sha, per_page: "10" })
-  const { workflow_runs: runs } = await api(
-    prefix + "/actions/workflows/mvp-verify.yml/runs?" + query,
-  )
-  const run = runs?.find(
-    (candidate) => candidate.head_sha === sha && candidate.head_branch === branch,
-  )
-  if (!run) return { state: "queued" }
-  const result = { actions: "https://github.com/" + repository + "/actions/runs/" + Number(run.id) }
-  if (run.status === "queued" || run.status === "requested") return { ...result, state: "queued" }
-  if (run.status !== "completed") return { ...result, state: "building" }
-  if (run.conclusion !== "success") {
-    const id = Number(run.id)
-    const attempt = run.run_attempt ? "/attempts/" + Number(run.run_attempt) : ""
-    const { jobs } = await api(prefix + "/actions/runs/" + id + attempt + "/jobs?per_page=100")
-    const verify = jobs?.find((job) => job.name === "verify")
-    const build = verify?.steps?.find((step) =>
-      ["Build Quartz preview", "Run npm run web:build"].includes(step.name),
-    )
-    if (build?.conclusion !== "success") return { ...result, state: "buildFailed" }
-    const deploy = verify.steps?.find(
-      (step) => step.name === "Request Vercel preview when a project hook is configured",
-    )
-    if (deploy?.conclusion === "failure") return { ...result, state: "deploymentFailed" }
-  }
-  try {
-    const version = await request(origin + "/blog/build-version.json", {
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(6_000),
-    })
-    if (version.ok && (await version.json()).revision === sha) {
-      const url = origin + postUrl(path)
-      const page = await request(url, {
-        method: "HEAD",
-        redirect: "manual",
-        signal: AbortSignal.timeout(6_000),
-      })
-      if (page.ok && page.headers.get("content-type")?.includes("text/html"))
-        return { ...result, state: "published", url }
-      return { ...result, state: "deploymentFailed" }
-    }
-  } catch {
-    // The live version endpoint may be temporarily unavailable during deployment.
-  }
-  try {
-    const { statuses } = await api(prefix + "/commits/" + sha + "/status")
-    const hosting = statuses?.find(
-      (item) => item.context === "Vercel" || item.context === "Vercel – pachylab-blog-preview",
-    )
-    if (["failure", "error"].includes(hosting?.state))
-      return { ...result, state: "deploymentFailed" }
-  } catch {
-    // The exact served revision remains sufficient when status metadata is unavailable.
-  }
-  return { ...result, state: "deploying" }
+  return { ...record, sha: commit }
 }

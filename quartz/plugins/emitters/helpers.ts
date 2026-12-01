@@ -13,6 +13,10 @@ type WriteOptions = {
 
 export const write = async ({ ctx, slug, ext, content }: WriteOptions): Promise<FilePath> => {
   const pathToPage = joinSegments(ctx.argv.output, slug + ext) as FilePath
+  const relative = path.relative(path.resolve(ctx.argv.output), path.resolve(pathToPage))
+  if (relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) {
+    throw new Error("Generated file is outside the Quartz output directory.")
+  }
   const dir = path.dirname(pathToPage)
   await fs.promises.mkdir(dir, { recursive: true })
   await fs.promises.writeFile(pathToPage, content)

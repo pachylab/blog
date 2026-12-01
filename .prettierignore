@@ -5,3 +5,6 @@ node_modules
 # Preserve prior W00 evidence bytes.
 docs/baseline.md
 docs/baseline/
+
+# Preserve the production homepage Markdown byte for byte.
+content/index.md

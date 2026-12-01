@@ -19,7 +19,9 @@
     "test": "node --import tsx --test \"quartz/**/*.test.ts\" \"tests/*.test.mjs\"",
     "profile": "0x -D prof ./quartz/bootstrap-cli.mjs build --concurrency=1",
     "editor": "node tools/editor/server.mjs",
-    "web:build": "node tools/web/build.mjs"
+    "web:build": "node tools/web/build.mjs",
+    "web:deploy": "npm run check && npm test && npm run web:build",
+    "web:pages": "node tools/web/build.mjs --pages"
   },
   "engines": {
     "npm": ">=10.9.2",
@@ -113,5 +115,10 @@
     "prettier": "^3.8.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "gray-matter": {
+      "js-yaml": "3.15.2"
+    }
   }
 }

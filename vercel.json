@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
-  "buildCommand": "npm run web:build",
+  "buildCommand": "npm run web:deploy",
   "installCommand": "npm ci --no-audit --no-fund",
   "outputDirectory": "public",
   "headers": [
@@ -112,5 +112,11 @@
       "destination": "/blog/",
       "permanent": false
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "*": false,
+      "codex/mvp": true
+    }
+  }
 }

@@ -1,4 +1,6 @@
-import { adminPage } from "../tools/web/admin-page.mjs"
+import { publication } from "../tools/web/publication.mjs"
+import { deploymentTarget, previewTarget } from "../tools/web/targets.mjs"
+import { renderAdminPage } from "../tools/web/admin-page.mjs"
 import {
   CmsError,
   attachment,
@@ -7,7 +9,6 @@ import {
   maxInput,
   openNote,
   preview,
-  publication,
   publish,
 } from "../tools/web/content.mjs"
 import {
@@ -64,6 +65,7 @@ async function json(req) {
 
 export function createAdmin({ env = process.env, request = fetch, now = Date.now } = {}) {
   const config = readConfig(env)
+  const target = deploymentTarget(env) ?? previewTarget
   return async function admin(req, res) {
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("X-Content-Type-Options", "nosniff")
@@ -82,7 +84,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
       )
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-      res.end(adminPage)
+      res.end(renderAdminPage({ production: target.mode === "production" }))
       return
     }
     try {
@@ -98,6 +100,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
           enabled: Boolean(config),
           authorized: Boolean(session),
           login: session?.login,
+          ...(target.mode === "production" && { mode: target.mode }),
         })
       }
       if (!config)
@@ -118,18 +121,17 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
       const api = github(session.token, request)
       if (req.method === "GET" && action === "notes")
-        return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? ""))
+        return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? "", target))
       if (req.method === "GET" && action === "note")
-        return respond(res, 200, await openNote(api, url.searchParams.get("path")))
+        return respond(res, 200, await openNote(api, url.searchParams.get("path"), target))
       if (req.method === "GET" && action === "status") {
         return respond(
           res,
           200,
           await publication(
             api,
-            url.searchParams.get("sha"),
-            url.searchParams.get("path"),
-            config.origin,
+            Object.fromEntries(url.searchParams),
+            target.mode === "preview" ? { ...target, blogOrigin: config.origin } : target,
             request,
           ),
         )
@@ -137,11 +139,11 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       if (req.method === "POST" && action === "attach")
         return respond(res, 200, attachment(await json(req)))
       if (req.method === "POST" && action === "preview")
-        return respond(res, 200, await preview(await json(req)))
+        return respond(res, 200, await preview(await json(req), target))
       if (req.method === "POST" && action === "publish") {
         const input = await json(req)
-        await verifyWriter(api, session)
-        return respond(res, 200, await publish(api, input, now()))
+        await verifyWriter(api, session, config)
+        return respond(res, 200, await publish(api, input, now(), target))
       }
       return respond(res, 404, { error: "관리자 기능을 찾을 수 없습니다." })
     } catch (error) {

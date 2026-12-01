@@ -11,9 +11,28 @@ const stage = {
   buildFailed: "빌드에 실패했습니다. GitHub에 저장한 커밋과 Actions 로그를 확인하세요.",
   deploying: "빌드가 끝났습니다. 이 커밋의 미리보기 배포를 기다리고 있습니다.",
   deploymentFailed: "미리보기 배포에 실패했습니다. GitHub 커밋은 보존되어 있습니다.",
+  review: "운영 발행 검토 요청을 열었습니다. GitHub의 검사 결과를 확인하고 검토 후 병합하세요.",
+  reviewClosed: "운영 발행 검토가 병합 없이 닫혔습니다. GitHub에서 요청을 다시 열 수 있습니다.",
+  verificationFailed: "원격 브라우저 검사에 실패했습니다. Actions와 배포 기록을 확인하세요.",
+  superseded: "브랜치에 더 최신 커밋이 있습니다. 현재 사이트의 발행 버전을 확인하세요.",
   published: "미리보기에 발행했습니다.",
 }
-const finalStages = new Set(["published", "buildFailed", "deploymentFailed"])
+const productionStage = {
+  queued: "운영 커밋이 병합됐습니다. Pages 검사를 기다리고 있습니다.",
+  deploying: "GitHub Pages에서 이 운영 커밋을 확인하고 있습니다.",
+  deploymentFailed:
+    "운영 Pages 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
+  published: "운영 블로그에 발행했습니다.",
+}
+const finalStages = new Set([
+  "published",
+  "buildFailed",
+  "deploymentFailed",
+  "reviewClosed",
+  "verificationFailed",
+  "superseded",
+])
+const deploymentsUrl = "https://vercel.com/pachylab/pachylab-blog-preview/deployments"
 const slugPattern = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 const categories = ["physical-ai", "journal", "wiki"]
 const folderPath = (path) => path.split("/").slice(1, -1).join("/")
@@ -74,6 +93,7 @@ export function startEditor(api, { demo = false } = {}) {
   let searchRequest
   let latest
   let lastPublication
+  let production = false
   let publicationTimer
 
   function say(message, error = false) {
@@ -359,13 +379,26 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       const info = await api("status", { query: item })
       if (item !== lastPublication) return
+      field("publish-sha").textContent = info.deployedSha
+        ? "운영 커밋 " + info.deployedSha.slice(0, 12)
+        : "GitHub 커밋 " + item.sha.slice(0, 12)
       field("publish-status").textContent =
-        (stage[info.state] ?? "발행 상태를 확인하는 중입니다.") +
+        ((production && productionStage[info.state]) ||
+          stage[info.state] ||
+          "발행 상태를 확인하는 중입니다.") +
         (polls >= 30 && !finalStages.has(info.state)
           ? " 상태 새로고침으로 다시 확인할 수 있습니다."
           : "")
       for (const [id, url] of [
+        ["review-link", info.review],
         ["actions-link", info.actions],
+        [
+          "deployment-link",
+          !production &&
+          ["deploying", "deploymentFailed", "verificationFailed"].includes(info.state)
+            ? deploymentsUrl
+            : null,
+        ],
         ["published-link", info.url],
       ]) {
         field(id).hidden = !url
@@ -380,6 +413,11 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   async function submit() {
+    if (
+      production &&
+      !confirm("이 글과 첨부는 공개 GitHub의 검토 요청에 올라갑니다. 운영 발행 검토를 요청할까요?")
+    )
+      return
     persistDraft()
     say("GitHub에 저장하고 있습니다.")
     const previousPath = currentPath
@@ -396,18 +434,29 @@ export function startEditor(api, { demo = false } = {}) {
       }
       throw error
     }
-    populate({ ...data, path: result.path, revision: result.revision, images: [] })
     lastPublication = { sha: result.sha, path: result.path }
+    if (result.review) {
+      lastPublication.review = result.review
+      lastPublication.reviewRef = result.reviewRef
+      dirty = false
+      say("운영 발행 검토를 요청했습니다.")
+    } else {
+      populate({ ...data, path: result.path, revision: result.revision, images: [] })
+      try {
+        sessionStorage.removeItem(draftKey(previousPath))
+        sessionStorage.removeItem(activeKey)
+      } catch {
+        // Saved in GitHub even if browser storage is unavailable.
+      }
+      say(result.unchanged ? "GitHub에 같은 내용이 저장되어 있습니다." : "GitHub에 저장했습니다.")
+    }
     try {
-      sessionStorage.removeItem(draftKey(previousPath))
-      sessionStorage.removeItem(activeKey)
       sessionStorage.setItem(publicationKey, JSON.stringify(lastPublication))
     } catch {
-      // Saved in GitHub even if browser storage is unavailable.
+      // The current tab can still show the publication status.
     }
-    field("actions-link").hidden = true
-    field("published-link").hidden = true
-    say(result.unchanged ? "GitHub에 같은 내용이 저장되어 있습니다." : "GitHub에 저장했습니다.")
+    for (const id of ["review-link", "actions-link", "deployment-link", "published-link"])
+      field(id).hidden = true
     void checkPublication()
     await refreshNotes()
   }
@@ -415,6 +464,7 @@ export function startEditor(api, { demo = false } = {}) {
   async function init() {
     if (!demo) {
       const session = await api("session")
+      production = session.mode === "production"
       field("github-login").hidden = !session.enabled
       field("notice").textContent = session.enabled
         ? "허용된 GitHub 관리자 계정으로 로그인하세요."
