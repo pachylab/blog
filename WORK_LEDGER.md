@@ -98,3 +98,15 @@ Actions에서 `npm ci`는 성공했고 `npm run check`는 Prettier가 그 글의
 마지막 편집기 점검에서 HTML textarea가 CRLF 또는 혼합 줄바꿈 문서의 한 글자만 수정해도 다른 줄까지 LF로 바꾸는 것을 확인했다. 두 화면이 같은 입력 처리기를 사용해 변경 전후의 기존 줄 구분자와 마지막 줄바꿈 유무를 보존한다. 여러 줄의 일반 텍스트를 붙여넣을 때는 브라우저가 전달한 원문을 사용한다. 검색 회귀와 관리자 편집 화면의 격리 Chromium 검사도 Preview workflow에 연결했다.
 
 W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행·로그아웃과 G8의 운영 보호·승인·배포는 USER_ACTION_REQUIRED다. 원래 About 문서의 미해결 참조 6개와 [의존성 위험 검토](docs/operations/SECURITY.md)를 유지한다. 다음 작업은 W03-D/E 실계정 확인과 소유자 승인 후 W08 운영 전환이다. W09는 별도 확장 작업이다.
+
+### W08 최종 기능 커밋 및 W03 재확인 범위
+
+최종 기능 커밋은 `0bb77e2a593eacd26f5fba120c6d8e4316af6a99`다. 해당 SHA의 전체 이력 bundle을 빈 작업공간에 복구했다. Git tree `47b7f2e67f707456894285af47bc941e07997fd1`와 원본이 같았고 `git fsck --full`이 성공했다. `content/` 트리 `6da9b7d2d3a3724d1ca3a43df4cc1cdc8f8b6d53`는 사용자 첫 저장과 같다.
+
+- **PASS** `npm ci`, `npm run check`, `npm test` 130/130, `npm run web:pages`, `npm run web:build`가 각각 종료 코드 0이었다. 두 빌드가 각각 20개 Markdown을 처리했다. 온라인 CMS의 실제 Git tree를 독립 체크아웃해 같은 콘텐츠 검사 및 Quartz 렌더러에 입력했다.
+- **PASS** 격리 Chromium에서 두 편집기로 CRLF·LF 혼합 글의 한 글자를 수정하고 저장·재열기 후 나머지 바이트를 대조했다. 로컬의 일반 텍스트 붙여넣기와 온라인의 첨부 보존 및 충돌 처리를 확인했다. 새 검색 회귀 검사, 5종 화면 너비와 두 테마의 CMS 검증을 재실행했다.
+- **PASS** 별도 검토자의 깨끗한 체크아웃에서 콘텐츠·레지스트리·관리 구조·줄바꿈 검사 31건과 여섯 가지 입력의 저장·재열기 바이트 대조를 수행했다. `git diff 8d38093 HEAD -- content`에 차이가 없었다.
+- **PASS** [Actions 46678772977](https://github.com/pachylab/blog/actions/runs/46678772977)의 검사, 자동 배포, 격리·원격 Chromium 작업이 모두 성공했다. 기존 Preview alias가 Vercel `dpl_DiUeKyVnGU9RWGdrzmmLpumErTB3` READY와 같은 기능 SHA를 반환했다. 공개 20개 경로 HTTP 200, 기존 글의 JPG 전체 해시 일치, 미인증 쓰기 401, 콘솔·페이지 오류와 요청 실패 각 0건을 확인했다. [Chromium 작업](https://github.com/pachylab/blog/actions/runs/46678772977/job/142755414594) · [스크린샷과 원격 검증 결과](https://github.com/pachylab/blog/actions/runs/46678772977/artifacts/15505516838)
+- **USER_ACTION_REQUIRED** 실제 관리자 세션에서 기존 테스트 글의 편집기 미리보기, 수정·재발행된 두 번째 사용자 SHA, 로그아웃을 확인한다. 개발자 복구 배포의 SHA는 실제 관리자 재발행의 증거와 구분한다. 운영 `v4` 조회값은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.
+
+이 원장 갱신 뒤 개발 브랜치의 최신 배포와 버전 표식은 [Preview workflow](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)와 [공개 SHA](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)에서 확인할 수 있다.
