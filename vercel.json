@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": true,
+  "buildCommand": "npm run web:build",
+  "installCommand": "npm ci --no-audit --no-fund",
+  "outputDirectory": "public",
+  "headers": [
+    {
+      "source": "/:path*",
+      "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]
+    },
+    {
+      "source": "/blog/build-version.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    }
+  ],
+  "redirects": [{ "source": "/", "destination": "/blog/", "permanent": false }]
+}

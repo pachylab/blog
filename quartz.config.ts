@@ -14,7 +14,7 @@ const config: QuartzConfig = {
     enablePopovers: true,
     analytics: null,
     locale: "ko-KR",
-    baseUrl: "pachylab.github.io/blog",
+    baseUrl: process.env.PACHYLAB_PREVIEW_BASE_URL ?? "pachylab.github.io/blog",
     ignorePatterns: ["private", "templates", ".obsidian", "meta/**", "_drafts/**", "**/_drafts/**"],
     defaultDateType: "modified",
     theme: {

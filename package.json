@@ -18,7 +18,8 @@
     "format": "npx prettier . --write",
     "test": "node --import tsx --test \"quartz/**/*.test.ts\" \"tests/*.test.mjs\"",
     "profile": "0x -D prof ./quartz/bootstrap-cli.mjs build --concurrency=1",
-    "editor": "node tools/editor/server.mjs"
+    "editor": "node tools/editor/server.mjs",
+    "web:build": "node tools/web/build.mjs"
   },
   "engines": {
     "npm": ">=10.9.2",
