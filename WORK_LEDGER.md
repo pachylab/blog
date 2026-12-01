@@ -136,3 +136,11 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 수정 전후 같은 글을 격리 Chromium에서 열어 측정했다. 2048px 창에서 글을 열었을 때 입력란은 513→1934px, 나란히 보기의 두 영역은 각각 513→961px였다. 1440px에서는 기본 입력란이 469→1326px로 넓어졌고, 390px 모바일 입력란은 338px였다. 키보드 선택, 저장 전 전환 취소, 글 읽기 실패, 검색·본문·첨부 유지, 임시 글 복구를 브라우저에서 확인했다. 배포 SHA와 화면 캡처는 해당 Preview 검증 실행의 버전 표식과 `pachylab-remote-browser` 아티팩트에서 대조할 수 있다. [Preview Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
 
 **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0. 격리 관리자와 빌드한 체험 화면의 Chromium 검사도 종료 코드 0이었다. 콘텐츠 트리는 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`로 기준 커밋과 일치한다.
+
+### W05 공개 블로그 전체 검수와 미리보기
+
+기준 Preview `baecf0129129266076e14dd5f6bd5abfcd97e2dc`에서 홈의 소개 박스 제거와 넓은 관리자 편집기가 함께 배포됐다. [배포 실행](https://github.com/pachylab/blog/actions/runs/46756281423)
+
+수정 커밋 `39cbb22ad9ed8f76e8adf6b2ec87ecde0d0a9f80`에서 공개 블로그를 외부 미리보기 프레임에 표시할 수 있게 하고 관리자 경로의 프레임 제한은 유지했다. 본문 바로가기, 검색 결과와 문서 탐색기의 키보드 이동, 대표 주소와 공유 메타데이터, 잘못된 주소에서 홈으로 돌아가는 404 화면을 수정했다.
+
+로컬 Chromium으로 사이트맵 20개 경로를 360·390·768·1024·1440px에서 렌더링했다. 100회 모두 가로 넘침과 브라우저 오류가 없었다. 내부 링크의 서로 다른 대상 21개, 대표 주소, 이미지, 404 응답을 확인했다. Node 22.16.0에서 정적 검사, 테스트 131개, 두 빌드와 격리 관리자·검색 브라우저 검사가 통과했다. 배포 검사는 실제 별칭의 버전을 대조하고 공개 페이지의 외부 프레임 표시와 데스크톱·모바일 전체 경로를 검증한다. [브랜치별 실행 결과](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
