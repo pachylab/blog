@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process"
-import { mkdtemp, mkdir, rm } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -70,8 +70,17 @@ export async function checkSite(host, sha, wait, request = fetch) {
     try {
       const options = { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5_000) }
       const origin = "https://" + host
-      const marker = await request(origin + "/blog/build-version.json?revision=" + sha, options)
-      if (marker.ok && (await marker.json()).revision === sha) {
+      const [marker, home] = await Promise.all([
+        request(origin + "/blog/build-version.json?revision=" + sha, options),
+        request(origin + "/blog/", { ...options, method: "HEAD", redirect: "follow" }),
+      ])
+      if (
+        home.ok &&
+        (!home.redirected || new URL(home.url).origin === origin) &&
+        /\bnoindex\b/i.test(home.headers.get("x-robots-tag") ?? "") &&
+        marker.ok &&
+        (await marker.json()).revision === sha
+      ) {
         const publicAddress = host === alias
         const cms = await request(
           origin + (publicAddress ? "/api/admin?action=session" : "/api/admin"),
@@ -195,7 +204,13 @@ function apiFailure(action, error, secrets) {
 }
 
 async function stageWithProjectApi({ source, sha, token, lookup, secrets }) {
-  const { createDeployment } = await import("@vercel/client")
+  const [{ createDeployment }, { getTransformedRoutes }] = await Promise.all([
+    import("@vercel/client"),
+    import("@vercel/routing-utils"),
+  ])
+  const config = JSON.parse(await readFile(join(source, "vercel.json"), "utf8"))
+  const { routes, error } = getTransformedRoutes(config)
+  if (error) throw apiFailure("Vercel routing configuration", error, secrets)
   const events = createDeployment(
     { token, path: source, teamId, isDirectory: true },
     {
@@ -203,6 +218,7 @@ async function stageWithProjectApi({ source, sha, token, lookup, secrets }) {
       project: projectId,
       target: "preview",
       autoAssignCustomDomains: false,
+      routes: routes ?? [],
       build: { env: { PACHYLAB_PREVIEW_REVISION: sha } },
       meta: { pachylabRevision: sha, pachylabBranch: previewTarget.branch },
       projectSettings: {

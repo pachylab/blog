@@ -141,14 +141,19 @@ test("the staged URL can be checked when the CMS session only accepts the stable
     const location = new URL(url)
     requests.push(location.pathname + location.search)
     if (location.pathname.endsWith(".json")) return Response.json({ revision: sha })
+    if (location.pathname === "/blog/") {
+      return new Response(null, { headers: { "X-Robots-Tag": "noindex, nofollow" } })
+    }
     if (location.hostname === host) return Response.json({ authorized: false, enabled: true })
     if (location.search) return new Response(null, { status: 403 })
     return new Response("<h1>CMS</h1>", { headers: { "Content-Type": "text/html" } })
   }
   assert.ok(await checkSite(candidate.url, sha, false, request))
   assert.ok(await checkSite(host, sha, false, request))
-  assert.equal(requests[1], "/api/admin")
-  assert.equal(requests[3], "/api/admin?action=session")
+  assert.deepEqual(
+    requests.filter((path) => path.startsWith("/api/admin")),
+    ["/api/admin", "/api/admin?action=session"],
+  )
 })
 
 test("CLI failure reports the exit code and sanitized stderr", () => {
@@ -207,4 +212,14 @@ test("only the CLI startup account lookup error enables the project API retry", 
   assert.match(describeCliFailure("deploy .", startupError), /exit 1, type: account-lookup/)
   assert.ok(!cliAccountUnavailable({ stderr: "Error: Deployment not found (404)" }))
   assert.ok(!cliAccountUnavailable({ stderr: "Error: Could not deploy: User not found (404)" }))
+})
+
+test("a Preview without the configured noindex header cannot pass the alias gate", async () => {
+  async function request(url) {
+    const location = new URL(url)
+    if (location.pathname.endsWith(".json")) return Response.json({ revision: sha })
+    assert.equal(location.pathname, "/blog/")
+    return new Response(null)
+  }
+  assert.equal(await checkSite(candidate.url, sha, false, request), false)
 })
