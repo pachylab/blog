@@ -184,6 +184,8 @@ field("image").addEventListener("change", () =>
         "end",
       )
       changed = true
+      field("slug").readOnly = true
+      field("category").disabled = true
       say("이미지를 첨부했습니다.")
     } finally {
       input.value = ""

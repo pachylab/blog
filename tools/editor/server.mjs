@@ -16,11 +16,12 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import matter from "gray-matter"
-import rehypeStringify from "rehype-stringify"
+import { toHtml } from "hast-util-to-html"
 import remarkGfm from "remark-gfm"
 import remarkParse from "remark-parse"
 import remarkRehype from "remark-rehype"
 import { unified } from "unified"
+import { visit } from "unist-util-visit"
 
 const exec = promisify(execFile)
 const root = await realpath(process.cwd())
@@ -42,7 +43,7 @@ const git = (...args) => exec("git", args, { cwd: root, env: childEnv })
 const categories = new Set(["physical-ai", "journal", "wiki"])
 const slugPattern = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 const assetPattern = /^[a-f0-9]{32}\.(png|jpg|gif|webp)$/
-const renderer = unified().use(remarkParse).use(remarkGfm).use(remarkRehype).use(rehypeStringify)
+const renderer = unified().use(remarkParse).use(remarkGfm).use(remarkRehype)
 let session
 let busy = false
 
@@ -142,6 +143,21 @@ function requireRevision(note, revision) {
   }
 }
 
+function validateMarkdown(markdown) {
+  visit(renderer.parse(markdown), (node) => {
+    if (node.type === "html")
+      throw new RequestError(400, "게시글에는 raw HTML 대신 Markdown을 사용하세요.")
+    if (!("url" in node)) return
+    const protocol = node.url
+      .trim()
+      .match(/^([a-z][a-z0-9+.-]*):/i)?.[1]
+      .toLowerCase()
+    if (protocol && !["http", "https", "mailto"].includes(protocol)) {
+      throw new RequestError(400, "링크에는 상대 주소, HTTP(S) 또는 메일 주소를 사용하세요.")
+    }
+  })
+}
+
 async function saveNote(input) {
   const key = identity(input)
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
@@ -156,6 +172,7 @@ async function saveNote(input) {
     input.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.length > 48)
   )
     throw new RequestError(400, "태그는 각각 48자, 최대 20개까지 입력하세요.")
+  validateMarkdown(input.markdown)
   const previous = await getNote(key)
   requireRevision(previous, input.revision)
   const directory = await checkedDirectory([key.category], true)
@@ -234,7 +251,7 @@ async function preview(input) {
       "(data:image/" + mime + ";base64," + bytes.toString("base64") + ")",
     )
   }
-  return { html: String(await renderer.process(markup)) }
+  return { html: toHtml(await renderer.run(renderer.parse(markup))) }
 }
 
 async function commitNote(input) {
