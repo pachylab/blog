@@ -306,6 +306,14 @@ export function getFileExtension(s: string): string | undefined {
   return s.match(/\.[A-Za-z0-9]+$/)?.[0]
 }
 
+export function getImageMimeType(s: string): string {
+  const path = s.split(/[?#]/, 1)[0]
+  const extension = (getFileExtension(path) ?? ".png").slice(1).toLowerCase()
+  if (extension === "jpg") return "image/jpeg"
+  if (extension === "svg") return "image/svg+xml"
+  return `image/${extension}`
+}
+
 function isRelativeSegment(s: string): boolean {
   return /^\.{0,2}$/.test(s)
 }

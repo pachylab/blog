@@ -198,6 +198,13 @@ describe("transforms", () => {
     assert.strictEqual(path.joinSegments("https://example.com", "a/"), "https://example.com/a/")
     assert.strictEqual(path.joinSegments("https://example.com/", "a/"), "https://example.com/a/")
   })
+
+  test("getImageMimeType", () => {
+    assert.strictEqual(path.getImageMimeType("https://example.com/image.png"), "image/png")
+    assert.strictEqual(path.getImageMimeType("photo.JPG?width=1200"), "image/jpeg")
+    assert.strictEqual(path.getImageMimeType("icon.svg#mark"), "image/svg+xml")
+    assert.strictEqual(path.getImageMimeType("fallback"), "image/png")
+  })
 })
 
 describe("link strategies", () => {

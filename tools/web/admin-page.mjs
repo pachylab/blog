@@ -41,13 +41,14 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
         ${production ? "" : '<a class="button-link" href="/admin-demo">편집기 체험</a>'}
       </section>
       <section id="workspace" data-panel="library" hidden aria-label="글 편집">
+        <h1 class="sr-only">글 편집</h1>
         <div class="workspace-switch" role="group" aria-label="작업 화면">
           <button id="show-library" type="button" aria-controls="library" aria-pressed="true">글 목록</button>
           <button id="show-writing" type="button" aria-controls="writing" aria-pressed="false">편집기</button>
         </div>
         <aside id="library" class="dashboard" aria-labelledby="dashboard-title">
           <div class="dashboard-top">
-            <h1 id="dashboard-title">게시글</h1>
+            <h2 id="dashboard-title">게시글</h2>
             <button type="button" id="new-note"><span aria-hidden="true">＋</span> 새 글</button>
           </div>
           <label class="note-search">

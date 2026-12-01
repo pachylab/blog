@@ -173,7 +173,7 @@ button:disabled {
   gap: 0.8rem;
   padding: 1rem;
 }
-.dashboard-top h1 {
+.dashboard-top #dashboard-title {
   font-size: 1.25rem;
 }
 #new-note {

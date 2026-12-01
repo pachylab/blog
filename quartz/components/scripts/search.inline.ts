@@ -199,6 +199,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   function hideSearch() {
     container.classList.remove("active")
+    container.setAttribute("aria-hidden", "true")
+    searchButton.setAttribute("aria-expanded", "false")
     searchBar.value = "" // clear the input when we dismiss the search
     if (sidebar) sidebar.style.zIndex = ""
     removeAllChildren(results)
@@ -214,6 +216,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     searchType = searchTypeNew
     if (sidebar) sidebar.style.zIndex = "1"
     container.classList.add("active")
+    container.setAttribute("aria-hidden", "false")
+    searchButton.setAttribute("aria-expanded", "true")
     searchBar.focus()
   }
 
@@ -269,18 +273,16 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       }
     } else if (e.key === "ArrowDown" || e.key === "Tab") {
       e.preventDefault()
-      // The results should already been focused, so we need to find the next one.
-      // The activeElement is the search bar, so we need to find the first result and focus it.
-      if (document.activeElement === searchBar || currentHover !== null) {
-        const firstResult = currentHover
-          ? currentHover
-          : (document.getElementsByClassName("result-card")[0] as HTMLInputElement | null)
-        const secondResult = firstResult?.nextElementSibling as HTMLInputElement | null
-        firstResult?.classList.remove("focus")
-        secondResult?.focus()
-        if (secondResult) currentHover = secondResult
-        await displayPreview(secondResult)
-      }
+      const focusedResult = results.contains(document.activeElement)
+        ? (document.activeElement as HTMLInputElement)
+        : null
+      const nextResult = focusedResult
+        ? (focusedResult.nextElementSibling as HTMLInputElement | null)
+        : (results.firstElementChild as HTMLInputElement | null)
+      currentHover?.classList.remove("focus")
+      nextResult?.focus()
+      if (nextResult) currentHover = nextResult
+      await displayPreview(nextResult)
     }
   }
 

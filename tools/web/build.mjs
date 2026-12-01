@@ -87,6 +87,7 @@ if (!pages) {
   await cp("tools/web/admin", "public/admin", { recursive: true, force: true })
   await cp("tools/web/admin-frame.html", "public/admin-frame.html")
   if (!production) {
+    await cp(output + "/404.html", "public/404.html")
     await writeFile("public/admin-demo.html", renderAdminPage({ demo: true }))
     await build({
       entryPoints: ["tools/web/demo-client.mjs"],

@@ -53,6 +53,7 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
   await page.getByText("GitHub 저장과 발행은 비활성화되어 있습니다.", { exact: false }).waitFor()
   const sample = page.getByRole("button", { name: /센서 노트 예제/ })
   await sample.waitFor()
+  assert.equal(await page.getByRole("heading", { level: 1, name: "글 편집" }).count(), 1)
   const first = await sample.boundingBox()
   assert.ok(first && first.y >= 0 && first.y + first.height <= page.viewportSize().height)
   assert.ok(await page.locator("#commit").isDisabled())

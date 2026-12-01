@@ -285,6 +285,7 @@ try {
 
   assert.equal((await page.goto(origin + "/api/admin"))?.status(), 200)
   await page.getByRole("heading", { name: "게시글", exact: true }).waitFor()
+  assert.equal(await page.getByRole("heading", { level: 1, name: "글 편집" }).count(), 1)
   await page.getByRole("button", { name: "새 글", exact: true }).click()
   assert.equal(await page.locator("#library").isVisible(), false)
   await page.getByRole("button", { name: "나란히", exact: true }).click()

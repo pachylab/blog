@@ -82,7 +82,22 @@ try {
   observe(desktop)
   const home = await openBlog(desktop, origin + "/blog/")
   assert.match(await home.headerValue("x-robots-tag"), /noindex/i)
+  const embed = await browser.newPage()
+  const previewShell = "https://preview-shell.invalid/"
+  await embed.route(previewShell, (route) =>
+    route.fulfill({ contentType: "text/html", body: `<iframe src="${origin}/blog/"></iframe>` }),
+  )
+  await embed.goto(previewShell)
+  await embed.frameLocator("iframe").getByRole("heading", { name: "최근 게시글" }).waitFor()
+  await embed.close()
+  report.checks.embeddedBlogPreview = true
   assert.equal(await desktop.title(), "Pachylab Blog")
+  assert.equal(await desktop.locator(".page-title").evaluate((element) => element.tagName), "DIV")
+  assert.equal(await desktop.locator("main#quartz-main").count(), 1)
+  const skipLink = desktop.getByRole("link", { name: "본문으로 건너뛰기" })
+  assert.equal(await skipLink.getAttribute("href"), "#quartz-main")
+  await skipLink.focus()
+  assert.ok(await skipLink.isVisible())
   await desktop.getByRole("heading", { name: "최근 게시글" }).waitFor()
   const domains = desktop.locator(".research-domains")
   const visibleCategories = registry.categories.filter(
@@ -126,8 +141,23 @@ try {
       .first()
       .waitFor()
   }
+  const folderToggle = desktop.locator(".folder-toggle").first()
+  await folderToggle.waitFor()
+  assert.ok(await folderToggle.getAttribute("aria-controls"))
+  assert.match(await folderToggle.getAttribute("aria-label"), /하위 문서/)
+  const folderWasExpanded = await folderToggle.getAttribute("aria-expanded")
+  await folderToggle.focus()
+  await folderToggle.press("Enter")
+  assert.notEqual(await folderToggle.getAttribute("aria-expanded"), folderWasExpanded)
+  await folderToggle.press("Enter")
   await shot(desktop, "blog-home")
-  await desktop.locator(".search-button").click()
+  const searchButton = desktop.locator(".search-button")
+  await searchButton.click()
+  assert.equal(await searchButton.getAttribute("aria-expanded"), "true")
+  const searchDialog = desktop.getByRole("dialog", { name: "검색어를 입력하세요" })
+  await searchDialog.waitFor()
+  assert.equal(await searchDialog.getAttribute("aria-modal"), "true")
+  assert.equal(await searchDialog.getAttribute("aria-hidden"), "false")
   const index = await desktop.evaluate(async () => await fetchData)
   const indexedArticles = Object.keys(index).filter(
     (slug) => slug !== "index" && !slug.endsWith("/index"),
@@ -137,6 +167,15 @@ try {
   const detailName = index[detailSlug].title
   await desktop.locator(".search-bar").fill(detailName)
   const selector = await desktop.evaluate((slug) => ".result-card#" + CSS.escape(slug), detailSlug)
+  await desktop.locator(selector).waitFor()
+  await desktop.locator(".search-bar").focus()
+  await desktop.keyboard.press("Tab")
+  assert.ok(
+    await desktop
+      .locator(".result-card")
+      .first()
+      .evaluate((element) => element === document.activeElement),
+  )
   await desktop.locator(selector).click()
   await desktop.getByRole("heading", { name: detailName, exact: true }).first().waitFor()
   await shot(desktop, "blog-detail")
@@ -166,8 +205,28 @@ try {
     const pageResponse = await desktop.request.get(link)
     assert.equal(pageResponse.status(), 200, link)
     const html = await pageResponse.text()
-    if (!html.includes("/media/")) continue
+    assert.match(html, /<main id="quartz-main" class="center">/)
     await openBlog(desktop, link)
+    assert.ok(await desktop.title())
+    assert.equal(await desktop.locator("h1").count(), 1, link)
+    assert.equal(await desktop.locator("main#quartz-main").count(), 1, link)
+    assert.ok(
+      await desktop.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      link,
+    )
+    assert.equal(await desktop.locator('link[rel="canonical"]').getAttribute("href"), link)
+    assert.equal(await desktop.locator('meta[property="og:url"]').getAttribute("content"), link)
+    assert.equal(await desktop.locator('meta[name="twitter:url"]').getAttribute("content"), link)
+    assert.equal(
+      await desktop.locator('meta[name="twitter:domain"]').getAttribute("content"),
+      new URL(origin).hostname,
+    )
+    assert.match(
+      await desktop.locator('meta[property="og:image:type"]').getAttribute("content"),
+      /^image\/[a-z0-9+.-]+$/i,
+    )
+    assert.ok(await desktop.locator('meta[property="og:site_name"]').getAttribute("content"))
+    if (!html.includes("/media/")) continue
     for (const image of await desktop.locator("article img[src]").all()) {
       const address = await image.evaluate((element) => element.src)
       const url = new URL(address)
@@ -201,6 +260,10 @@ try {
     ).status(),
     200,
   )
+  const missing = await desktop.request.get(origin + "/blog/does-not-exist")
+  assert.equal(missing.status(), 404)
+  assert.match(missing.headers()["content-type"], /text\/html/)
+  assert.match(await missing.text(), /<main id="quartz-main" class="center">/)
   report.checks.blog = {
     home: true,
     search: true,
@@ -211,6 +274,9 @@ try {
     katexCssAndFont: true,
     darkMode: true,
     flatHomepage: true,
+    mainLandmarkAndSkipLink: true,
+    canonicalAndSocialMetadata: true,
+    renderedAllSitemapRoutes: true,
   }
 
   const mobile = await browser.newPage({
@@ -230,6 +296,12 @@ try {
   await mobile.getByRole("heading", { name: "About", exact: true }).first().waitFor()
   await waitForBlogIndex(mobile)
   await shot(mobile, "blog-mobile")
+  for (const link of links) {
+    await openBlog(mobile, link)
+    assert.equal(await mobile.locator("h1").count(), 1, link)
+    assert.equal(await mobile.locator("main#quartz-main").count(), 1, link)
+    assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), link)
+  }
   report.checks.mobile = true
 
   const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } })

@@ -21,6 +21,7 @@ type FolderState = {
 }
 
 let currentExplorerState: Array<FolderState>
+let nextFolderChildrenId = 0
 
 function directChildWithClass(parent: HTMLElement, className: string): HTMLElement | undefined {
   return Array.from(parent.children).find(
@@ -164,29 +165,15 @@ function toggleExplorer(this: HTMLElement) {
 
 function toggleFolder(evt: MouseEvent) {
   evt.stopPropagation()
-  const target = evt.target as MaybeHTMLElement
-  if (!target) return
-
-  // Check if target was svg icon or button
-  const isSvg = target.nodeName === "svg"
-
-  // corresponding <ul> element relative to clicked button/folder
-  const folderContainer = (
-    isSvg
-      ? // svg -> div.folder-container
-        target.parentElement
-      : // button.folder-button -> div -> div.folder-container
-        target.parentElement?.parentElement
+  const folderContainer = (evt.currentTarget as HTMLElement).closest(
+    ".folder-container",
   ) as MaybeHTMLElement
   if (!folderContainer) return
   const childFolderContainer = folderContainer.nextElementSibling as MaybeHTMLElement
   if (!childFolderContainer) return
 
-  childFolderContainer.classList.toggle("open")
-
-  // Collapse folder container
-  const isCollapsed = !childFolderContainer.classList.contains("open")
-  if (isCollapsed) {
+  const shouldCollapse = childFolderContainer.classList.contains("open")
+  if (shouldCollapse) {
     closeFolderTree(folderContainer, childFolderContainer)
   } else {
     setFolderState(childFolderContainer, false)
@@ -224,6 +211,7 @@ function createFolderNode(
   const folderContainer = li.querySelector(".folder-container") as HTMLElement
   const titleContainer = folderContainer.querySelector("div") as HTMLElement
   const folderOuter = li.querySelector(".folder-outer") as HTMLElement
+  const folderToggle = li.querySelector(".folder-toggle") as HTMLButtonElement
   const ul = folderOuter.querySelector("ul") as HTMLUListElement
 
   const folderPath = node.slug
@@ -259,9 +247,9 @@ function createFolderNode(
     node.entries().some(([slug]) => slug === currentSlug)
   const shouldOpen = folderIsPrefixOfCurrentSlug || (isHomeSlug(currentSlug) && !isCollapsed)
 
-  if (shouldOpen) {
-    folderOuter.classList.add("open")
-  }
+  folderOuter.id = `folder-children-${nextFolderChildrenId++}`
+  folderToggle.setAttribute("aria-controls", folderOuter.id)
+  setFolderState(folderOuter, !shouldOpen)
 
   for (const child of node.children) {
     const childNode = child.isFolder
@@ -446,12 +434,12 @@ async function setupExplorer(currentSlug: FullSlug) {
       }
     }
 
-    const folderIcons = explorer.getElementsByClassName(
-      "folder-icon",
+    const folderToggles = explorer.getElementsByClassName(
+      "folder-toggle",
     ) as HTMLCollectionOf<HTMLElement>
-    for (const icon of folderIcons) {
-      icon.addEventListener("click", toggleFolder)
-      window.addCleanup(() => icon.removeEventListener("click", toggleFolder))
+    for (const toggle of folderToggles) {
+      toggle.addEventListener("click", toggleFolder)
+      window.addCleanup(() => toggle.removeEventListener("click", toggleFolder))
     }
   }
 }
@@ -497,5 +485,18 @@ window.addEventListener("resize", function () {
 })
 
 function setFolderState(folderElement: HTMLElement, collapsed: boolean) {
-  return collapsed ? folderElement.classList.remove("open") : folderElement.classList.add("open")
+  const result = collapsed
+    ? folderElement.classList.remove("open")
+    : folderElement.classList.add("open")
+  const folderContainer = folderElement.previousElementSibling as HTMLElement | null
+  const toggle = folderContainer?.querySelector<HTMLButtonElement>(".folder-toggle")
+  const title = folderContainer?.querySelector<HTMLElement>(".folder-title")?.textContent?.trim()
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", String(!collapsed))
+    toggle.setAttribute(
+      "aria-label",
+      `${title ?? "폴더"} 하위 문서 ${collapsed ? "펼치기" : "접기"}`,
+    )
+  }
+  return result
 }
