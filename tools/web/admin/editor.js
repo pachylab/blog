@@ -171,6 +171,10 @@ export function startEditor(api, { demo = false } = {}) {
   function showPanel(panel) {
     const workspace = field("workspace")
     workspace.dataset.panel = panel
+    const libraryOpen = panel === "library"
+    const toggle = field("toggle-library")
+    toggle.setAttribute("aria-expanded", String(libraryOpen))
+    toggle.textContent = libraryOpen ? "글 목록 숨기기" : "글 목록 열기"
     for (const name of ["library", "writing"])
       field("show-" + name).setAttribute("aria-pressed", String(name === panel))
     if (compactWorkspace.matches && workspace.getBoundingClientRect().top < 0)
@@ -820,7 +824,7 @@ export function startEditor(api, { demo = false } = {}) {
     if (manager) await manager.load()
     else loadStructure(await api("registry"))
     field("workspace").hidden = false
-    setView(compactWorkspace.matches ? "edit" : "split")
+    setView("edit")
     const active = storageRead(activeKey)
     if (!active || !openDraft(active === "new" ? null : active)) {
       const old = !demo && storageRead("pachylab-editor-draft-v1")
@@ -861,6 +865,11 @@ export function startEditor(api, { demo = false } = {}) {
 
   field("show-library").addEventListener("click", () => showPanel("library"))
   field("show-writing").addEventListener("click", () => showPanel("writing"))
+  field("toggle-library").addEventListener("click", () => {
+    const open = field("workspace").dataset.panel === "writing"
+    showPanel(open ? "library" : "writing")
+    if (open) field("query").focus()
+  })
   field("filter-toggle").addEventListener("click", (event) => {
     const options = field("list-options")
     options.hidden = !options.hidden
@@ -942,8 +951,8 @@ export function startEditor(api, { demo = false } = {}) {
     }
     showPanel("writing")
     const heading = field("editor-heading")
-    if (!compactWorkspace.matches && heading.getBoundingClientRect().top < 0)
-      heading.scrollIntoView({ block: "start" })
+    if (!compactWorkspace.matches && field("writing").getBoundingClientRect().top < 0)
+      field("writing").scrollIntoView({ block: "start" })
     heading.focus({ preventScroll: true })
   })
   field("logout").addEventListener("click", () =>

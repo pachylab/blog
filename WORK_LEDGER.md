@@ -120,3 +120,11 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 - 기존 글·첨부의 Git 트리는 사용자 커밋의 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`와 같다.
 - **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0.
 - **PASS** 격리 Chromium에서 `tools/web/verification/cms.mjs`와 체험 화면의 `verifyDemo`가 통과했다. 다섯 너비와 두 테마, 검색·필터·정렬, 키보드 글 열기, 모바일 화면 전환 중 미저장 본문과 검색어 보존을 확인했다. 배포한 커밋의 스크린샷은 해당 실행의 `pachylab-remote-browser` 아티팩트에 보관한다. [Preview 검증 실행](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
+
+### W05 넓은 화면에서 글 작성
+
+기준 Preview 커밋은 `2fa6dc315f0f85834129ea5b67a935d38eae5c6f`다. 이 버전은 96rem 최대 너비, 글 목록, 기본 나란히 보기 때문에 2048px와 2560px 창에서 Markdown 입력란이 513px에 머물렀다. PC에서 글을 열거나 새 글을 누르면 기본 편집 화면에 작성 공간을 할당하고, 글 목록은 편집기 제목 옆에서 다시 열 수 있게 했다. 같은 글에서 목록을 여닫아도 선택한 편집 모드를 유지한다.
+
+수정 전후 같은 글을 격리 Chromium에서 열어 측정했다. 2048px 창에서 글을 열었을 때 입력란은 513→1934px, 나란히 보기의 두 영역은 각각 513→961px였다. 1440px에서는 기본 입력란이 469→1326px로 넓어졌고, 390px 모바일 입력란은 338px였다. 키보드 선택, 저장 전 전환 취소, 글 읽기 실패, 검색·본문·첨부 유지, 임시 글 복구를 브라우저에서 확인했다. 배포 SHA와 화면 캡처는 해당 Preview 검증 실행의 버전 표식과 `pachylab-remote-browser` 아티팩트에서 대조할 수 있다. [Preview Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
+
+**PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0. 격리 관리자와 빌드한 체험 화면의 Chromium 검사도 종료 코드 0이었다. 콘텐츠 트리는 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`로 기준 커밋과 일치한다.

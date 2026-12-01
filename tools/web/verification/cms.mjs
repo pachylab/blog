@@ -285,6 +285,9 @@ try {
 
   assert.equal((await page.goto(origin + "/api/admin"))?.status(), 200)
   await page.getByRole("heading", { name: "게시글", exact: true }).waitFor()
+  await page.getByRole("button", { name: "새 글", exact: true }).click()
+  assert.equal(await page.locator("#library").isVisible(), false)
+  await page.getByRole("button", { name: "나란히", exact: true }).click()
   await page.locator("#title").fill("글 제목")
   await page.locator("#slug").fill("test-article")
   await page.locator("#subcategory").fill("sensors")
@@ -368,6 +371,7 @@ try {
     authored,
   )
   const savedImage = page.frameLocator("#preview").locator("img")
+  await page.getByRole("button", { name: "나란히", exact: true }).click()
   await savedImage.waitFor()
   await savedImage.evaluate((image) => image.decode())
   assert.equal(await savedImage.evaluate((image) => image.naturalWidth), 8)
@@ -402,6 +406,7 @@ try {
   await page.getByText("미리보기에 발행했습니다.").waitFor()
   assert.equal(await page.locator("#published-link").getAttribute("href"), fakeOrigin + target)
 
+  await page.getByRole("button", { name: "글 목록 열기", exact: true }).click()
   await page.locator("#query").fill("본문 검색용 단서")
   await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
   await page.locator("#filter-category").selectOption("physical-ai")

@@ -117,9 +117,12 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
           </div>
         </aside>
         <div class="writing" id="writing">
+          <div class="writing-top">
+            <h2 id="editor-heading" tabindex="-1">새 글 작성</h2>
+            <button id="toggle-library" type="button" aria-controls="library" aria-expanded="true">글 목록 숨기기</button>
+          </div>
           <form id="note-form">
-            <fieldset id="editor-fields">
-              <legend id="editor-heading" tabindex="-1">새 글 작성</legend>
+            <fieldset id="editor-fields" aria-labelledby="editor-heading">
               <label>제목 <input id="title" required maxlength="160" /></label>
               <div class="fields">
                 <label>카테고리

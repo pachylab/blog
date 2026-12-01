@@ -271,7 +271,7 @@ try {
     assert.equal(await settings.getAttribute("href"), "https://github.com/settings/installations")
     report.checks.admin.installationHelp = true
   }
-  const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
+  const demo = await browser.newPage({ viewport: { width: 2048, height: 1042 } })
   observe(demo)
   await verifyDemo(demo, origin, evidence)
   const demoMobile = await browser.newPage({
