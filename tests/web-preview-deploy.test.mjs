@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { publication } from "../tools/web/publication.mjs"
 import { previewTarget, gitRoot } from "../tools/web/targets.mjs"
-import { checkSite, publishPreview } from "../tools/web/vercel-ci/deploy.mjs"
+import { checkSite, describeCliFailure, publishPreview } from "../tools/web/vercel-ci/deploy.mjs"
 
 const sha = "a".repeat(40)
 const previousSha = "b".repeat(40)
@@ -144,4 +144,51 @@ test("the staged URL can be checked when the CMS session only accepts the stable
   assert.ok(await checkSite(host, sha, false, request))
   assert.equal(requests[1], "/api/admin")
   assert.equal(requests[3], "/api/admin?action=session")
+})
+
+test("CLI failure reports the exit code and sanitized stderr", () => {
+  const token = "example% token"
+  const result = describeCliFailure(
+    "deploy .",
+    {
+      code: 1,
+      stderr:
+        "\x1b[31mError: 403 Forbidden\x1b[0m\nAuthorization: Bearer arbitrary-value\n" +
+        "VERCEL_TOKEN=" +
+        encodeURIComponent(token) +
+        "\n" +
+        "token=" +
+        token +
+        "\nSet-Cookie: session=private-value\n::warning::unsafe command",
+    },
+    [token],
+  )
+  assert.match(result, /exit 1, type: authorization/)
+  assert.match(result, /stderr:\n  \| Error: 403 Forbidden/)
+  assert.match(result, /\n  \| ::warning::unsafe command/)
+  for (const secret of [
+    token,
+    encodeURIComponent(token),
+    "arbitrary-value",
+    "private-value",
+    "\x1b",
+  ]) {
+    assert.ok(!result.includes(secret))
+  }
+})
+
+test("CLI failure reads structured stdout and reports spawn failures", () => {
+  const result = describeCliFailure("deploy .", {
+    code: 2,
+    stdout: JSON.stringify({
+      status: "error",
+      reason: "invalid_target",
+      message: "Unknown environment preview",
+      next: { token: "must-not-be-logged" },
+    }),
+  })
+  assert.match(result, /exit 2, type: invalid_target/)
+  assert.match(result, /Unknown environment preview/)
+  assert.doesNotMatch(result, /must-not-be-logged/)
+  assert.match(describeCliFailure("alias set", { code: "ENOENT" }), /ENOENT, type: process/)
 })

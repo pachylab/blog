@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
+import { promisify, stripVTControlCharacters } from "node:util"
 import { previewTarget, repository, repositoryId } from "../targets.mjs"
 
 const execFile = promisify(execFileCallback)
@@ -104,6 +104,74 @@ function environmentValid(env) {
   )
 }
 
+function redactDiagnostic(value, secrets) {
+  let text = stripVTControlCharacters(value ?? "").replace(/[^\S\n]+/g, " ")
+  for (const secret of secrets.filter(Boolean)) {
+    for (const form of [secret, encodeURIComponent(secret)]) {
+      text = text.replaceAll(form, "[REDACTED]")
+    }
+  }
+  return text
+    .replace(/\b(Bearer|Basic)\s+[\w+/=.~-]+/gi, "$1 [REDACTED]")
+    .replace(/\b(?:vcp|vct|vca|ghp|ghs|gho|ghu|ghr|github_pat)_[\w.-]+\b/g, "[REDACTED]")
+    .replace(
+      /(\b[\w.-]*(?:token|secret|password|credential|signature|api[_-]?key)\b["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s&,;]+)/gi,
+      "$1[REDACTED]",
+    )
+    .replace(/((?:^|\n)\s*(?:set-)?cookie\s*:)[^\n]*/gi, "$1 [REDACTED]")
+    .replace(/[\p{Cc}\p{Cf}]/gu, (char) => (char === "\n" ? char : " "))
+    .trim()
+}
+
+export function describeCliFailure(action, error, secrets = []) {
+  let data
+  try {
+    data = JSON.parse(error.stdout ?? "")
+  } catch {
+    // Non-JSON stdout is only needed when the CLI wrote nothing to stderr.
+  }
+  const reason = [data?.reason, data?.code, data?.error?.code].find(
+    (value) => typeof value === "string" && /^[\w-]{1,80}$/.test(value),
+  )
+  const details = redactDiagnostic(
+    [data?.message, data?.error?.message, data?.hint]
+      .filter((value) => typeof value === "string")
+      .join("\n"),
+    secrets,
+  )
+  const stderr = redactDiagnostic(error.stderr, secrets)
+  const fallback = stderr || details ? "" : redactDiagnostic(error.stdout, secrets)
+  const diagnostic = [reason, details, stderr, fallback].filter(Boolean).join("\n")
+  const type = reason
+    ? redactDiagnostic(reason, secrets)
+    : /unknown (?:option|argument|flag)|unexpected (?:argument|flag)|unrecognized option/i.test(
+          diagnostic,
+        )
+      ? "invalid-arguments"
+      : /\b401\b|invalid (?:access )?token|not authenticated|not logged in/i.test(diagnostic)
+        ? "authentication"
+        : /\b403\b|forbidden|permission denied|insufficient (?:permissions|scope)/i.test(diagnostic)
+          ? "authorization"
+          : /fetch failed|network|timed out|ECONNRESET|ENOTFOUND/i.test(diagnostic)
+            ? "network"
+            : typeof error.code === "string" || error.signal
+              ? "process"
+              : "cli"
+  const status = Number.isInteger(error.code)
+    ? "exit " + error.code
+    : error.signal
+      ? "signal " + error.signal
+      : typeof error.code === "string" && /^[A-Z0-9_]+$/.test(error.code)
+        ? error.code
+        : "no exit code"
+  const sections = [
+    "Vercel CLI " + action + " failed (" + status + ", type: " + type + ").",
+    ...(stderr ? ["stderr:", stderr.slice(-4000)] : []),
+    ...(details || fallback ? ["CLI details:", (details || fallback).slice(-2000)] : []),
+  ]
+  return sections.join("\n").replace(/\n/g, "\n  | ")
+}
+
 async function run() {
   const { VERCEL_TOKEN, GH_TOKEN, GITHUB_SHA } = process.env
   if (!environmentValid(process.env) || !VERCEL_TOKEN || !GH_TOKEN) {
@@ -131,11 +199,9 @@ async function run() {
             { cwd: source, env, maxBuffer: 8 * 1024 * 1024 },
           )
         ).stdout.trim()
-      } catch {
+      } catch (error) {
         throw new Error(
-          "The Vercel CLI command " +
-            args.slice(0, 2).join(" ") +
-            " failed. Check the project's deployment or alias permissions.",
+          describeCliFailure(args.slice(0, 2).join(" "), error, [VERCEL_TOKEN, GH_TOKEN]),
         )
       }
     }
