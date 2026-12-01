@@ -39,6 +39,52 @@ async function pendingState(api, target, sha, fallback) {
   return ref.object?.sha && ref.object.sha !== sha ? "superseded" : fallback
 }
 
+// Actions reports the step name from the workflow revision that produced each run.
+const previewFailureStages = new Map([
+  ["Install project dependencies", "dependencies"],
+  ["Run npm ci", "dependencies"],
+  ["Check TypeScript", "types"],
+  ["Check content Markdown formatting", "markdownFormat"],
+  ["Check repository formatting", "repositoryFormat"],
+  ["Run npm run check", "typesOrFormat"],
+  ["Run automated tests", "tests"],
+  ["Run npm test", "tests"],
+  ["Build Pages candidate", "pagesBuild"],
+  ["Build Quartz preview", "previewBuild"],
+  ["Install Vercel deployment dependencies", "dependencies"],
+  ["Run npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund", "dependencies"],
+  ["Deploy verified revision to Vercel Preview", "vercel"],
+  ["Install browser test dependencies", "dependencies"],
+  ["Run npm ci --prefix tools/web/verification --no-audit --no-fund", "dependencies"],
+  ["Install Chromium", "dependencies"],
+  [
+    "Run tools/web/verification/node_modules/.bin/playwright install --with-deps chromium",
+    "dependencies",
+  ],
+  ["Verify hosted Preview in Chromium", "browser"],
+])
+
+function failedPreviewJob(job) {
+  if (job.conclusion !== "failure") return { state: "workflowFailed", failureStage: "interrupted" }
+  const step = job.steps?.find((item) => item.conclusion === "failure")
+  let failureStage = previewFailureStages.get(step?.name)
+  if (
+    !failureStage &&
+    job.name === "remote-browser" &&
+    step?.name?.startsWith("Run node tools/web/verification/check.mjs ")
+  ) {
+    failureStage = "browser"
+  }
+  if (failureStage === "vercel") return { state: "deploymentFailed", failureStage }
+  if (failureStage === "browser") return { state: "verificationFailed", failureStage }
+  return { state: "workflowFailed", failureStage: failureStage ?? "unknown" }
+}
+
+async function currentFailure(api, target, sha, failure) {
+  const state = await pendingState(api, target, sha, failure.state)
+  return state === failure.state ? failure : { state }
+}
+
 async function previewState(api, target, run, sha, path, request) {
   const { jobs } = await api(
     gitRoot + "/actions/runs/" + Number(run.id) + "/jobs?filter=all&per_page=100",
@@ -49,12 +95,11 @@ async function previewState(api, target, run, sha, path, request) {
   const deploy = latest.find((job) => job.name === "deploy-preview")
   const browser = latest.find((job) => job.name === "remote-browser")
   if (verify?.status && verify.status !== "completed") return { state: "building" }
-  if (verify?.conclusion && verify.conclusion !== "success") return { state: "buildFailed" }
+  if (verify?.conclusion && verify.conclusion !== "success") return failedPreviewJob(verify)
 
   if (!deploy) {
     if (run.status !== "completed") return { state: "building" }
-    if (run.conclusion !== "success")
-      return { state: verify?.conclusion === "success" ? "verificationFailed" : "buildFailed" }
+    if (run.conclusion !== "success") return { state: "workflowFailed", failureStage: "unknown" }
     return (
       (await servedPage(target.blogOrigin, path, sha, request)) ?? {
         state: await pendingState(api, target, sha, "deploying"),
@@ -66,17 +111,20 @@ async function previewState(api, target, run, sha, path, request) {
     const live = await servedPage(target.blogOrigin, path, sha, request)
     if (live?.state === "published") return { ...live, state: "manualPublished" }
     const credentials = deploy.steps?.find((step) => step.name === "Require Vercel preview token")
-    return {
-      state: await pendingState(
-        api,
-        target,
-        sha,
-        credentials?.conclusion === "failure" ? "credentialsRequired" : "deploymentFailed",
-      ),
-    }
+    const failure =
+      credentials?.conclusion === "failure"
+        ? { state: "credentialsRequired" }
+        : failedPreviewJob(deploy)
+    return currentFailure(api, target, sha, failure)
   }
   if (browser?.status === "completed" && browser.conclusion !== "success") {
-    return { state: await pendingState(api, target, sha, "verificationFailed") }
+    const failure = failedPreviewJob(browser)
+    return currentFailure(api, target, sha, failure)
+  }
+  if (run.status === "completed" && !browser) {
+    return run.conclusion === "success"
+      ? { state: "unconfirmed" }
+      : { state: "workflowFailed", failureStage: "unknown" }
   }
   if (browser?.conclusion !== "success") return { state: "deploying" }
   return (
@@ -111,7 +159,11 @@ export async function publication(api, input, target, request = fetch) {
     (candidate) => candidate.head_sha === sha && candidate.head_branch === target.branch,
   )
   if (!run) return { ...result, state: "queued" }
-  result.actions = "https://github.com/" + repository + "/actions/runs/" + Number(run.id)
+  const runId = Number(run.id)
+  if (!Number.isSafeInteger(runId) || runId < 1) {
+    throw new CmsError(502, "GitHub Actions 실행 번호를 확인할 수 없습니다.")
+  }
+  result.actions = "https://github.com/" + repository + "/actions/runs/" + runId
   if (run.status === "queued" || run.status === "requested") return { ...result, state: "queued" }
   if (target.mode === "preview") {
     return { ...result, ...(await previewState(api, target, run, sha, path, request)) }

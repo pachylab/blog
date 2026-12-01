@@ -3,8 +3,9 @@ import matter from "gray-matter"
 import { dump, JSON_SCHEMA, load } from "js-yaml"
 import { visit } from "unist-util-visit"
 import { parser, renderMarkdown } from "./markdown.mjs"
+import { formatContentMarkdown } from "../content-format.mjs"
 
-import { CmsError, safeSha } from "./cms-error.mjs"
+import { CmsError, ContentValidationError, safeSha } from "./cms-error.mjs"
 import { gitRoot as prefix, previewTarget } from "./targets.mjs"
 import { requestReview } from "./review.mjs"
 
@@ -60,7 +61,8 @@ export function validNote(name) {
 
 function notePath(input) {
   if (input.path) {
-    if (!validNote(input.path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
+    if (!validNote(input.path))
+      throw new ContentValidationError(400, "편집 가능한 Markdown 경로를 선택하세요.")
     return input.path
   }
   if (
@@ -69,27 +71,27 @@ function notePath(input) {
     input.slug.length > 80 ||
     !slug.test(input.slug)
   ) {
-    throw new CmsError(400, "카테고리와 영문 소문자 URL 이름을 확인하세요.")
+    throw new ContentValidationError(400, "카테고리와 영문 소문자 URL 이름을 확인하세요.")
   }
   const subcategory = input.subcategory ?? ""
   if (typeof subcategory !== "string" || subcategory.length > 100) {
-    throw new CmsError(400, "하위 카테고리 경로를 확인하세요.")
+    throw new ContentValidationError(400, "하위 카테고리 경로를 확인하세요.")
   }
   const folders = subcategory ? subcategory.split("/") : []
   if (folders.length > 5 || folders.some((part) => !slug.test(part) || ignored.has(part))) {
-    throw new CmsError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
+    throw new ContentValidationError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
   }
   return ["content", input.category, ...folders, input.slug + ".md"].join("/")
 }
 
 function markdownBody(value, publishing = false) {
   if (typeof value !== "string" || Buffer.byteLength(value) > maxMarkdown) {
-    throw new CmsError(400, "Markdown은 250 KB까지 입력할 수 있습니다.")
+    throw new ContentValidationError(400, "Markdown은 250 KB까지 입력할 수 있습니다.")
   }
   if (publishing) {
     visit(parser.parse(value), (node) => {
       if (node.type === "html")
-        throw new CmsError(400, "게시글에는 HTML 대신 Markdown을 사용하세요.")
+        throw new ContentValidationError(400, "게시글에는 HTML 대신 Markdown을 사용하세요.")
       if (typeof node.url === "string") {
         let protocol
         try {
@@ -98,7 +100,10 @@ function markdownBody(value, publishing = false) {
           // Invalid URLs use the same validation error as unsupported protocols.
         }
         if (!["http:", "https:", "mailto:"].includes(protocol)) {
-          throw new CmsError(400, "링크에는 상대 주소, HTTP(S) 또는 이메일 주소를 사용하세요.")
+          throw new ContentValidationError(
+            400,
+            "링크에는 상대 주소, HTTP(S) 또는 이메일 주소를 사용하세요.",
+          )
         }
       }
     })
@@ -154,7 +159,7 @@ function imageType(data) {
     ["VP8 ", "VP8L", "VP8X"].includes(data.toString("ascii", 12, 16))
   )
     return ["webp", "image/webp"]
-  throw new CmsError(400, "완전한 PNG, JPEG, GIF, WebP 이미지 파일을 선택하세요.")
+  throw new ContentValidationError(400, "완전한 PNG, JPEG, GIF, WebP 이미지 파일을 선택하세요.")
 }
 
 function image(bytes, file) {
@@ -163,11 +168,11 @@ function image(bytes, file) {
     bytes.length > Math.ceil(maxImage / 3) * 4 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(bytes)
   ) {
-    throw new CmsError(400, "2 MB 이하 이미지를 첨부하세요.")
+    throw new ContentValidationError(400, "2 MB 이하 이미지를 첨부하세요.")
   }
   const data = Buffer.from(bytes, "base64")
   if (data.length === 0 || data.length > maxImage || data.toString("base64") !== bytes) {
-    throw new CmsError(400, "이미지 형식이나 크기를 확인하세요.")
+    throw new ContentValidationError(400, "이미지 형식이나 크기를 확인하세요.")
   }
   const [ext, mime] = imageType(data)
   const name = createHash("sha256").update(data).digest("hex").slice(0, 32) + "." + ext
@@ -179,7 +184,7 @@ function image(bytes, file) {
 function images(input, file) {
   const values = input.images ?? []
   if (!Array.isArray(values) || values.length > 12)
-    throw new CmsError(400, "첨부 이미지 목록을 확인하세요.")
+    throw new ContentValidationError(400, "첨부 이미지 목록을 확인하세요.")
   const assets = new Map()
   let size = 0
   for (const bytes of values) {
@@ -187,7 +192,7 @@ function images(input, file) {
     if (assets.has(asset.path)) continue
     size += asset.size
     if (size > maxAssets)
-      throw new CmsError(413, "한 번에 추가할 수 있는 이미지 용량은 2.9 MB입니다.")
+      throw new ContentValidationError(413, "한 번에 추가할 수 있는 이미지 용량은 2.9 MB입니다.")
     assets.set(asset.path, asset)
   }
   return [...assets.values()]
@@ -346,7 +351,7 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   const path = notePath(input)
   const body = markdownBody(input.markdown, true)
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
-    throw new CmsError(400, "제목은 1~160자로 입력하세요.")
+    throw new ContentValidationError(400, "제목은 1~160자로 입력하세요.")
   }
   if (
     !Array.isArray(input.tags) ||
@@ -363,7 +368,10 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
           ),
     )
   ) {
-    throw new CmsError(400, "태그는 글자나 숫자로 시작하고 각 48자, 최대 20개까지 입력하세요.")
+    throw new ContentValidationError(
+      400,
+      "태그는 글자나 숫자로 시작하고 각 48자, 최대 20개까지 입력하세요.",
+    )
   }
   const references = new Set()
   visit(parser.parse(body), "image", (node) => {
@@ -397,11 +405,18 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
     created: previous?.data.created ?? today,
     modified: today,
   }
-  const raw =
+  const raw = await formatContentMarkdown(
     "---\n" +
-    dump(data, { schema: JSON_SCHEMA }) +
-    "---\n" +
-    (body.endsWith("\n") ? body : body + "\n")
+      dump(data, { schema: JSON_SCHEMA }) +
+      "---\n" +
+      (body.endsWith("\n") ? body : body + "\n"),
+  )
+  if (Buffer.byteLength(raw) > maxMarkdown) {
+    throw new ContentValidationError(
+      413,
+      "제목과 태그를 포함한 Markdown 파일은 250 KB까지 저장할 수 있습니다.",
+    )
+  }
   const files = []
   for (const asset of assets) {
     safeTreeParents(asset.path, entries)

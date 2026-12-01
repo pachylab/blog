@@ -22,6 +22,7 @@ import remarkParse from "remark-parse"
 import remarkRehype from "remark-rehype"
 import { unified } from "unified"
 import { visit } from "unist-util-visit"
+import { formatContentMarkdown } from "../content-format.mjs"
 
 const exec = promisify(execFile)
 const root = await realpath(process.cwd())
@@ -185,10 +186,7 @@ async function saveNote(input) {
     created: previous?.data.created ?? today,
     modified: today,
   }
-  const raw = matter.stringify(
-    input.markdown.endsWith("\n") ? input.markdown : input.markdown + "\n",
-    data,
-  )
+  const raw = await formatContentMarkdown(matter.stringify({ content: input.markdown }, data))
   const temp = path.join(directory, "." + randomBytes(12).toString("hex") + ".tmp")
   try {
     await writeFile(temp, raw, { flag: "wx" })
@@ -196,7 +194,7 @@ async function saveNote(input) {
   } finally {
     await rm(temp, { force: true })
   }
-  return noteJson({ key, data, body: input.markdown, rev: hash(raw) })
+  return noteJson({ key, data, body: matter(raw).content, rev: hash(raw) })
 }
 
 function imageType(bytes) {
@@ -258,6 +256,12 @@ async function commitNote(input) {
   const note = await getNote(identity(input))
   if (!note) throw new RequestError(404, "먼저 글을 저장하세요.")
   requireRevision(note, input.revision)
+  if ((await formatContentMarkdown(note.raw)) !== note.raw) {
+    throw new RequestError(
+      422,
+      "콘텐츠 검증에 실패했습니다. 글을 저장해 Markdown 서식을 적용한 뒤 발행하세요.",
+    )
+  }
   if ((await git("diff", "--cached", "--name-only")).stdout.trim()) {
     throw new RequestError(409, "스테이징된 변경을 먼저 처리하세요.")
   }

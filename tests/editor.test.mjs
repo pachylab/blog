@@ -7,6 +7,9 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { check, resolveConfig } from "prettier"
+import matter from "gray-matter"
+import { articleBody, literalCode } from "./helpers/quartz-fixture.mjs"
 
 test("local editor gates writes, checks revisions, and keeps content after build failure", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "pachylab-editor-test-"))
@@ -59,7 +62,7 @@ test("local editor gates writes, checks revisions, and keeps content after build
     slug: "motion-planning",
     title: "Motion Planning",
     tags: ["robotics"],
-    markdown: "# Waypoints",
+    markdown: articleBody("./media/motion-planning/fixture.jpg"),
     revision: null,
   }
   assert.equal((await request("save", note)).status, 401)
@@ -74,11 +77,25 @@ test("local editor gates writes, checks revisions, and keeps content after build
   assert.equal((await request("save", { ...note, markdown: "<p>Raw markup</p>" })).status, 400)
   const saved = await request("save", note)
   assert.equal(saved.status, 200)
-  const { revision } = await saved.json()
+  const savedNote = await saved.json()
+  const { revision } = savedNote
   assert.equal((await request("save", note)).status, 409)
   assert.equal((await request("commit", { ...note, revision })).status, 422)
   const file = path.join(root, "content/physical-ai/motion-planning.md")
-  assert.match(await readFile(file, "utf8"), /# Waypoints/)
+  const raw = await readFile(file, "utf8")
+  const filepath = fileURLToPath(
+    new URL("../content/physical-ai/motion-planning.md", import.meta.url),
+  )
+  assert.ok(await check(raw, { ...(await resolveConfig(filepath)), filepath }))
+  const opened = await fetch(origin + "/api/note?category=physical-ai&slug=motion-planning", {
+    headers: { Cookie: session },
+  })
+  const reopened = await opened.json()
+  assert.equal(opened.status, 200)
+  assert.deepEqual(reopened, savedNote)
+  assert.equal(reopened.markdown, matter(raw).content)
+  assert.ok(reopened.markdown.includes(literalCode))
+  assert.ok(reopened.markdown.includes("첫째 줄  \nSecond line."))
   assert.equal((await request("logout", {})).status, 200)
   assert.equal((await request("save", { ...note, revision })).status, 401)
 })

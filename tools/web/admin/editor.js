@@ -31,9 +31,12 @@ const categoryName = (category) =>
     .join(" / ")
 const stage = {
   queued: "GitHub에 저장했습니다. 빌드 대기 중입니다.",
-  building: "GitHub Actions에서 빌드하고 있습니다.",
+  building: "GitHub에 저장했습니다. Actions에서 검사와 빌드를 진행하고 있습니다.",
   buildFailed: "빌드에 실패했습니다. GitHub에 저장한 커밋과 Actions 로그를 확인하세요.",
   deploying: "빌드가 끝났습니다. 이 커밋의 미리보기 배포를 기다리고 있습니다.",
+  unconfirmed:
+    "GitHub에 저장했습니다. Actions 실행 기록에서 이 커밋의 브라우저 검사 결과를 확인하세요.",
+  workflowFailed: "GitHub에 저장했습니다. GitHub Actions에서 실패한 단계를 확인하세요.",
   deploymentFailed:
     "미리보기 배포에 실패했습니다. Actions 로그를 확인하고 실패한 작업을 다시 실행하세요.",
   credentialsRequired:
@@ -45,6 +48,25 @@ const stage = {
   verificationFailed: "원격 브라우저 검사에 실패했습니다. Actions와 배포 기록을 확인하세요.",
   superseded: "브랜치에 더 최신 커밋이 있습니다. 현재 사이트의 발행 버전을 확인하세요.",
   published: "미리보기에 발행했습니다.",
+}
+const failureHelp = {
+  dependencies: "의존성 설치에 실패했습니다. Actions에서 패키지 설치 로그를 확인하세요.",
+  types: "TypeScript 타입 검사에 실패했습니다. Actions 로그에 표시된 파일과 줄을 확인하세요.",
+  markdownFormat:
+    "게시글 Markdown 형식 검사에 실패했습니다. Actions에서 해당 경로를 확인하고 글을 다시 저장하세요.",
+  repositoryFormat:
+    "저장소 파일 형식 검사에 실패했습니다. Actions에서 Prettier가 표시한 파일을 확인하세요.",
+  typesOrFormat:
+    "이전 워크플로의 타입·형식 통합 검사에 실패했습니다. Actions 로그에서 실패한 검사와 파일을 확인하세요.",
+  tests: "자동 테스트에 실패했습니다. Actions에서 실패한 테스트를 확인하세요.",
+  pagesBuild: "GitHub Pages 후보의 Quartz 빌드에 실패했습니다. Actions에서 빌드 로그를 확인하세요.",
+  previewBuild: "미리보기의 Quartz 빌드에 실패했습니다. Actions에서 빌드 로그를 확인하세요.",
+  vercel: "Vercel 미리보기 배포에 실패했습니다. Actions에서 배포 단계를 확인하세요.",
+  browser:
+    "배포 후 원격 브라우저 검사에 실패했습니다. Actions에서 브라우저 검사 결과를 확인하세요.",
+  interrupted:
+    "Actions 작업이 완료되지 않았습니다. 실행 기록에서 취소 또는 중단 사유를 확인하세요.",
+  unknown: "Actions 실행에 실패했습니다. 실행 기록에서 실패한 단계를 확인하세요.",
 }
 const productionStage = {
   queued: "운영 커밋이 병합됐습니다. Pages 검사를 기다리고 있습니다.",
@@ -58,6 +80,8 @@ const finalStages = new Set([
   "manualPublished",
   "credentialsRequired",
   "buildFailed",
+  "workflowFailed",
+  "unconfirmed",
   "deploymentFailed",
   "reviewClosed",
   "verificationFailed",
@@ -406,15 +430,18 @@ export function startEditor(api, { demo = false } = {}) {
     const item = lastPublication
     if (!item) return
     field("publication").hidden = false
-    field("publish-sha").textContent = "GitHub 커밋 " + item.sha.slice(0, 12)
+    field("publish-sha").textContent = "GitHub 커밋 " + item.sha
     try {
       const info = await api("status", { query: item })
       if (item !== lastPublication) return
       field("publish-sha").textContent = info.deployedSha
-        ? "운영 커밋 " + info.deployedSha.slice(0, 12)
-        : "GitHub 커밋 " + item.sha.slice(0, 12)
+        ? "운영 커밋 " + info.deployedSha
+        : "GitHub 커밋 " + item.sha
+      const failure =
+        Object.hasOwn(failureHelp, info.failureStage) && failureHelp[info.failureStage]
       field("publish-status").textContent =
-        ((production && productionStage[info.state]) ||
+        ((failure && "GitHub에 저장했습니다. " + failure) ||
+          (production && productionStage[info.state]) ||
           stage[info.state] ||
           "발행 상태를 확인하는 중입니다.") +
         (polls >= 30 && !finalStages.has(info.state)
@@ -439,7 +466,10 @@ export function startEditor(api, { demo = false } = {}) {
         publicationTimer = setTimeout(() => checkPublication(polls + 1), 6000)
       }
     } catch (error) {
-      if (item === lastPublication) field("publish-status").textContent = error.message
+      if (item === lastPublication) {
+        field("publish-status").textContent =
+          "GitHub에 저장한 커밋의 발행 상태를 조회하지 못했습니다. " + error.message
+      }
     }
   }
 

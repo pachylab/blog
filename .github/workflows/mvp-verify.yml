@@ -24,9 +24,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/pachylab/blog/branches/v4 --jq '{protected, sha: .commit.sha}'
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
+      - name: Install project dependencies
+        run: npm ci
+      - name: Check TypeScript
+        run: npm run check:types
+      - name: Check content Markdown formatting
+        run: npm run check:markdown
+      - name: Check repository formatting
+        run: npm run check:format
+      - name: Run automated tests
+        run: npm test
       - name: Build Pages candidate
         run: npm run web:pages
       - name: Build Quartz preview
@@ -69,7 +76,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.16.0
-      - run: npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
+      - name: Install Vercel deployment dependencies
+        run: npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
       - name: Deploy verified revision to Vercel Preview
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
@@ -88,9 +96,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.16.0
-      - run: npm ci --prefix tools/web/verification --no-audit --no-fund
-      - run: tools/web/verification/node_modules/.bin/playwright install --with-deps chromium
-      - run: node tools/web/verification/check.mjs https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app "$GITHUB_SHA" browser-evidence
+      - name: Install browser test dependencies
+        run: npm ci --prefix tools/web/verification --no-audit --no-fund
+      - name: Install Chromium
+        run: tools/web/verification/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify hosted Preview in Chromium
+        run: node tools/web/verification/check.mjs https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app "$GITHUB_SHA" browser-evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

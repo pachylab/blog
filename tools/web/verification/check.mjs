@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { mkdir, writeFile } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { glob, mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { chromium } from "playwright"
 import { verifyDemo } from "./demo.mjs"
@@ -112,9 +113,45 @@ try {
     (match) => match[1],
   )
   assert.ok(links.length >= 18)
+  const attachments = new Map()
+  for await (const file of glob("content/**/media/**/*")) {
+    if (!/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(path.basename(file))) continue
+    attachments.set(
+      path.basename(file),
+      createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
+    )
+  }
+  report.checks.publishedImages = []
   for (const link of links) {
     assert.equal(new URL(link).origin, origin)
-    assert.equal((await desktop.request.get(link)).status(), 200, link)
+    const pageResponse = await desktop.request.get(link)
+    assert.equal(pageResponse.status(), 200, link)
+    const html = await pageResponse.text()
+    if (!html.includes("/media/")) continue
+    await openBlog(desktop, link)
+    for (const image of await desktop.locator("article img[src]").all()) {
+      const address = await image.evaluate((element) => element.src)
+      const url = new URL(address)
+      const name = url.pathname.split("/").at(-1)
+      if (url.origin !== origin || !attachments.has(name)) continue
+      const response = await desktop.request.get(address)
+      assert.equal(response.status(), 200, address)
+      assert.match(response.headers()["content-type"], /^image\//)
+      const sha256 = createHash("sha256")
+        .update(await response.body())
+        .digest("hex")
+      assert.equal(sha256, attachments.get(name), address)
+      await image.scrollIntoViewIfNeeded()
+      assert.ok(
+        await image.evaluate(async (element) => {
+          await element.decode()
+          return element.naturalWidth > 0
+        }),
+      )
+      report.checks.publishedImages.push({ article: link, image: address, sha256 })
+    }
   }
   const icon = await desktop.request.get(origin + "/blog/static/icon.png")
   assert.equal(icon.status(), 200)

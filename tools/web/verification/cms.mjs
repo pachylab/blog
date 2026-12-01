@@ -144,9 +144,12 @@ async function request(url, options) {
           head_sha: location.searchParams.get("head_sha"),
           head_branch: "codex/mvp",
           status: "completed",
-          conclusion: ["buildFailed", "credentialsRequired", "deploymentFailed"].includes(
-            publication,
-          )
+          conclusion: [
+            "markdownFormatFailed",
+            "buildFailed",
+            "credentialsRequired",
+            "deploymentFailed",
+          ].includes(publication)
             ? "failure"
             : "success",
           run_attempt: 1,
@@ -155,13 +158,29 @@ async function request(url, options) {
     })
   }
   if (relative === "/actions/runs/101/jobs") {
-    const build = publication === "buildFailed" ? "failure" : "success"
+    const build = ["markdownFormatFailed", "buildFailed"].includes(publication)
+      ? "failure"
+      : "success"
     const deploy = ["credentialsRequired", "deploymentFailed"].includes(publication)
       ? "failure"
       : "success"
     return json({
       jobs: [
-        { name: "verify", id: 101, status: "completed", conclusion: build },
+        {
+          name: "verify",
+          id: 101,
+          status: "completed",
+          conclusion: build,
+          steps: [
+            {
+              name:
+                publication === "markdownFormatFailed"
+                  ? "Check content Markdown formatting"
+                  : "Build Quartz preview",
+              conclusion: build,
+            },
+          ],
+        },
         {
           name: "deploy-preview",
           id: 102,
@@ -172,6 +191,7 @@ async function request(url, options) {
               name: "Require Vercel preview token",
               conclusion: publication === "credentialsRequired" ? "failure" : "success",
             },
+            { name: "Deploy verified revision to Vercel Preview", conclusion: deploy },
           ],
         },
         { name: "remote-browser", id: 103, status: "completed", conclusion: "success" },
@@ -261,6 +281,15 @@ try {
   )
   assert.equal(calls.filter(([method]) => method === "PATCH").length, 1)
 
+  publication = "markdownFormatFailed"
+  await page.locator("#check-publication").click()
+  await page.getByText(/GitHub에 저장했습니다. 게시글 Markdown 형식 검사에 실패했습니다/).waitFor()
+  assert.equal(await page.locator("#publish-sha").innerText(), "GitHub 커밋 " + head)
+  assert.equal(
+    await page.locator("#actions-link").getAttribute("href"),
+    "https://github.com/pachylab/blog/actions/runs/101",
+  )
+  assert.equal(await page.locator("#published-link").isVisible(), false)
   publication = "buildFailed"
   await page.locator("#check-publication").click()
   await page.getByText(/빌드에 실패했습니다/).waitFor()

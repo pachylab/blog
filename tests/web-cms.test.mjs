@@ -3,6 +3,8 @@ import { previewTarget } from "../tools/web/targets.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { test } from "node:test"
+import matter from "gray-matter"
+import { articleBody, checkPublishedTree, literalCode } from "./helpers/quartz-fixture.mjs"
 import { createAdmin } from "../api/admin.js"
 import { attachment, preview, publish, repositoryId } from "../tools/web/content.mjs"
 
@@ -300,19 +302,20 @@ test("OAuth exchange failures expose only fixed reasons and do not issue a sessi
   assert.equal(warning.mock.callCount(), failures.length)
 })
 
-test("publish uses one Git commit for Markdown and referenced attachments and refuses stale edits", async () => {
-  const file = "content/wiki/security/pwn/index.md"
+test("CMS Markdown and image blobs pass the repository formatter and render together in Quartz", async (t) => {
+  const file = "content/physical-ai/test.md"
   const note = {
     path: file,
     revision: SHA_B,
     title: "Edited note",
     tags: ["robotics"],
-    markdown: "## Test\n\n$E=mc^2$\n",
     images: [png],
   }
   const asset = attachment({ path: file, bytes: png })
-  note.markdown += "\n![](" + asset.relative + ")\n"
+  note.markdown = articleBody(asset.relative)
   let writes = 0
+  const blobs = new Map()
+  const files = new Map()
   const fake = async (path, method = "GET", data) => {
     if (method !== "GET") writes++
     if (path === root + "/git/ref/heads/codex/mvp") return { object: { sha: SHA_A } }
@@ -327,24 +330,22 @@ test("publish uses one Git commit for Markdown and referenced attachments and re
       return {
         encoding: "base64",
         content: Buffer.from(
-          "---\ntitle: Old\nlisting: true\ncreated: 2026-01-01\n---\n\nOld body\n",
+          "---\ntitle: Old\nlisting: true\ncustom:\n  calibration: '002'\ncreated: 2026-01-01\n---\n\nOld body\n",
         ).toString("base64"),
       }
     if (path === root + "/git/blobs" && method === "POST") {
       const raw = Buffer.from(data.content, "base64")
-      if (data.content !== png) {
-        assert.match(raw.toString(), /listing: true/)
-        assert.match(raw.toString(), /title: Edited note/)
-        assert.match(raw.toString(), /E=mc\^2/)
-      }
-      return { sha: createHash("sha1").update(raw).digest("hex") }
+      const sha = createHash("sha1").update(raw).digest("hex")
+      blobs.set(sha, raw)
+      return { sha }
     }
     if (path === root + "/git/trees" && method === "POST") {
       assert.equal(data.base_tree, SHA_C)
       assert.deepEqual(
         data.tree.map((entry) => entry.path),
-        ["content/wiki/security/pwn/media/index/" + asset.relative.split("/").at(-1), file],
+        ["content/physical-ai/media/test/" + asset.relative.split("/").at(-1), file],
       )
+      for (const entry of data.tree) files.set(entry.path, blobs.get(entry.sha))
       return { sha: "d".repeat(40) }
     }
     if (path === root + "/git/commits" && method === "POST") {
@@ -357,8 +358,21 @@ test("publish uses one Git commit for Markdown and referenced attachments and re
     }
     throw new Error("Unexpected request " + method + " " + path)
   }
-  assert.equal((await publish(fake, note)).route, "/blog/wiki/security/pwn/")
+  assert.equal((await publish(fake, note)).route, "/blog/physical-ai/test")
   assert.equal(writes, 5)
+  const raw = files.get(file).toString("utf8")
+  const { data, content } = matter(raw)
+  assert.match(raw, /\n---\n\n## 제목/)
+  assert.match(content, /이것은 테스트 입니다\.\n\n!\[첨부 이미지\]/)
+  assert.equal(data.title, note.title)
+  assert.deepEqual(data.tags, note.tags)
+  assert.equal(data.listing, true)
+  assert.deepEqual(data.custom, { calibration: "002" })
+  assert.equal(new Date(data.created).toISOString().slice(0, 10), "2026-01-01")
+  assert.ok(content.includes(literalCode))
+  assert.ok(content.includes("\n  Sensor --> Robot\n"))
+  assert.ok(content.includes("./media/test/"))
+  await checkPublishedTree(t, files, file, Buffer.from(png, "base64"))
   await assert.rejects(publish(fake, { ...note, revision: SHA_C }), { status: 409 })
   await assert.rejects(publish(fake, { ...note, path: ".github/workflows/deploy.yaml" }), {
     status: 400,

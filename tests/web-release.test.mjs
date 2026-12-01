@@ -277,7 +277,7 @@ test("CMS rejects incomplete image files and unsafe tag path components before a
         slug: "review-note",
         bytes: Buffer.from(png, "base64").subarray(0, 23).toString("base64"),
       }),
-    { status: 400 },
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
   )
   await assert.rejects(
     publish(() => assert.fail("No Git request expected"), {
@@ -287,6 +287,6 @@ test("CMS rejects incomplete image files and unsafe tag path components before a
       markdown: "Draft",
       tags: ["robotics/../draft"],
     }),
-    { status: 400 },
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
   )
 })
