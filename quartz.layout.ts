@@ -3,7 +3,7 @@ import * as Component from "./quartz/components"
 import type { FileTrieNode } from "./quartz/util/fileTrie"
 
 const explorerSortFn = (a: FileTrieNode, b: FileTrieNode) => {
-  const rootOrder = ["journal", "wiki", "papers", "maps"]
+  const rootOrder = ["physical-ai", "journal", "wiki", "papers", "maps"]
   const aPath = a.slug.replace(/\/index$/, "")
   const bPath = b.slug.replace(/\/index$/, "")
   const aRootIndex = !aPath.includes("/") ? rootOrder.indexOf(aPath) : -1

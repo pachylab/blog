@@ -9,4 +9,6 @@
 | detached baseline           | 운영 기준 SHA에서 설치와 테스트 수행                           |
 | detached restored           | Git bundle로 독립 복원하여 검증                                |
 
-원격 작업 브랜치와 이전 HEAD는 확인되지 않았다. 원격 브랜치 변경은 별도 승인 범위다.
+원격 작업 브랜치와 이전 HEAD는 확인되지 않았다.
+
+MVP 개발은 `codex/mvp`에서 진행한다. 이 브랜치의 workflow는 검사와 미리보기 아카이브를 실행한다. 운영 배포 대상은 `v4`다. 원격 브랜치 변경은 별도 승인 범위다.
