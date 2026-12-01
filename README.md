@@ -18,6 +18,6 @@ npm test
 npm run serve -- --baseDir /blog --port 4174 --wsPort 4175
 ```
 
-로컬 읽기 사이트는 http://localhost:4174/blog/ 에서 확인합니다. `npm run editor`는 별도 루프백 편집기입니다. 운영과 Preview의 실제 발행은 [발행 절차](docs/operations/PUBLISHING.md)를 따릅니다.
+로컬 읽기 사이트는 http://localhost:4174/blog/ 에서 확인합니다. 로컬 편집기는 `codex/mvp`에서 `npm run editor`를 실행한 뒤 같은 컴퓨터의 http://127.0.0.1:4173/ 에서 엽니다. 운영과 Preview에서 글을 발행할 때는 [발행 절차](docs/operations/PUBLISHING.md)를 따릅니다.
 
-개발 규칙은 [AGENTS.md](AGENTS.md), 결정과 제약은 [PROJECT_MEMORY.md](PROJECT_MEMORY.md), 작업 상태는 [WORK_LEDGER.md](WORK_LEDGER.md), 명세의 진입점은 [문서 색인](docs/README.md)입니다. 이 개편은 W02의 설계 후보이며 아직 기능 변경이나 운영 출시를 의미하지 않습니다.
+개발 규칙은 [AGENTS.md](AGENTS.md), 결정과 제약은 [PROJECT_MEMORY.md](PROJECT_MEMORY.md), 작업 상태는 [WORK_LEDGER.md](WORK_LEDGER.md), 현행 구현과 후속 명세는 [문서 색인](docs/README.md)에서 확인합니다.

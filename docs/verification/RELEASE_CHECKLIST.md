@@ -2,19 +2,20 @@
 
 ## G2 — 문서 기준
 
-- [ ] W02 후보 검토 및 통합 SHA 확정.
-- [ ] npm ci / check / test / web:pages / web:build 성공.
-- [ ] 현행 문서 링크와 과거 스냅샷 보존 확인.
+- W02 후보 검토 및 통합 SHA 확정.
+- `npm ci`, `npm run check`, `npm test`, `npm run web:pages`, `npm run web:build` 성공.
+- 현행 문서 링크, 이전 스냅샷, 기존 콘텐츠와 URL 보존 확인.
+- 통합 SHA의 Actions 작업과 실제 Preview 배포 확인. 실행 결과는 [작업 원장](../../WORK_LEDGER.md)에 기록한다.
 
 ## W03 — Preview 실계정
 
-- [x] A. 관리자 로그인 정상 — 사용자 확인, 2026-12-01. 독립 실세션 증거 아님.
-- [ ] B. 공개 가능한 실제 글 1건을 작성한다. 실제 사용자 선택 제목/경로, Markdown 표·코드·수식·Mermaid, 비민감 이미지 1개, 미리보기 확인. 저장 후 반환 SHA와 GitHub 파일/첨부를 확인한다.
-- [ ] C. 해당 커밋의 Actions verify/deploy-preview/remote-browser 성공을 확인한다. Preview build-version SHA 및 글 URL과 이미지 HTTP 응답을 대조한다. Preview noindex도 확인한다.
-- [ ] D. 다시 열어 내용/이미지를 확인하고 본문 수정 및 두 번째 저장·배포를 확인한다. 충돌은 격리된 승인 fixture에서 확인하고 사용자 글을 덮어쓰지 않는다.
-- [ ] E. 로그아웃 및 새 로그인, 비인증 쓰기 401 확인. 사용자 토큰·쿠키를 복사하지 않는다.
+- A. Preview 로그인은 사용자 확인으로 기록돼 있다. [작업 원장](../../WORK_LEDGER.md)
+- B. 기존 관리자에서 **새 글**을 눌러 공개 가능한 실제 글을 작성한다. 제목·카테고리·고유 slug를 먼저 정하고 작은 PNG 1개를 첨부한다. 필요한 Markdown 예시와 이미지가 **미리보기**에서 보이면 **GitHub 저장 및 발행 요청**을 누른다. [Preview 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)
+- C. **GitHub Actions** 링크를 열어 `verify`, `deploy-preview`, `remote-browser` 성공과 전체 커밋 SHA를 확인한다. GitHub 커밋에 글과 이미지가 함께 들어갔는지, **발행한 글 열기**에서 본문과 이미지가 보이는지 확인한다. 다음 저장 전에 이 SHA가 버전 표식과 일치하는지 기록한다. [Preview 버전 표식](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)
+- D. 같은 글을 다시 열어 이미지 링크를 보존한 채 본문 한 문장을 수정한다. 다시 저장하고 두 번째 전체 SHA, Actions 실행 및 공개 본문의 변경을 C와 같이 확인한다. 동시 편집 충돌은 승인된 격리 자료로 검사한다.
+- E. **로그아웃**한 뒤 로그인 화면으로 돌아오는지 확인한다. 같은 브라우저의 세션 응답에서 `authorized`가 `false`인지 확인한다. 비인증 쓰기 401 증거는 해당 SHA의 Actions 브라우저 검사에서 확인한다. [세션 상태](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin?action=session)
 
-증거: 글 경로, 최초/수정 커밋 SHA, Actions 실행 링크, 실제 URL, 정상/실패 상태. 실제 CMS 세션을 사용할 수 없으면 BLOCKED로 기록하고 모의 검증으로 대체하지 않는다.
+[원장](../../WORK_LEDGER.md)에 두 전체 SHA와 각 Actions 실행 링크, 글·이미지 주소, 미리보기 및 로그아웃 결과를 기록한다. 두 번의 배포를 확인할 때마다 결과를 남긴다. 실계정 세션에 접근할 수 없으면 미실행 항목을 BLOCKED로 기록한다.
 
 ## W04~W07
 

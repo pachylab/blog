@@ -10,12 +10,14 @@
 
 아래는 변경 후보 매핑이다. 기존 경로는 반드시 호환 접근 가능해야 한다.
 
-| 기존 경로 (blog 아래) | 새 정규 경로 후보 |
-| --- | --- |
-| wiki/security/ | security/ |
-| wiki/security/pwn/ | security/binary-exploitation/ |
-| wiki/security/re/ | security/reverse-engineering/ |
-| wiki/security/malware/ | security/malware-analysis/ |
-| wiki/security/dfir/ | security/digital-forensics/ |
+| 기존 경로 (blog 아래)  | 새 정규 경로 후보             |
+| ---------------------- | ----------------------------- |
+| wiki/security/         | security/                     |
+| wiki/security/pwn/     | security/binary-exploitation/ |
+| wiki/security/re/      | security/reverse-engineering/ |
+| wiki/security/malware/ | security/malware-analysis/    |
+| wiki/security/dfir/    | security/digital-forensics/   |
 
 콘텐츠 이전 목적지가 별도 저장소일 경우 별도 사용자 승인을 요구한다. 기존 저장소 이름 또는 운영 도메인은 변경하지 않는다.
+
+About에는 이전 감사에서 대상을 찾지 못한 `maps/*` 위키 링크가 6개 있다. 현행 파일은 G2에서 보존한다. W04에서 실제 대상과 대응 관계를 확인하고 대상이 없는 Cryptography를 포함한 미결 항목은 근거와 함께 남긴다. [기존 참조 목록](../baseline/references.csv)

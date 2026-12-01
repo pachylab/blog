@@ -4,7 +4,7 @@
 - [개발 미리보기](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/)와 [편집기 체험](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin-demo)은 계속 사용할 수 있다.
 - [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 저장·발행은 별도 검증한다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.
 
-## 현재 관측 상태
+## W01 기준 실행
 
 기준 SHA `301446fcf941411212d9e0337a2659486e277938`의 [Actions 실행](https://github.com/pachylab/blog/actions/runs/46650850625)에서 96개 테스트와 verify/deploy-preview/remote-browser 작업 성공. CLI 계정 조회 404 후 Deployments API 대체 경로가 성공했고 최신 Preview가 READY였다. 이 상태는 운영 적용을 의미하지 않는다. 운영 `v4`는 기존 SHA를 유지했다.
 
@@ -26,7 +26,7 @@
 - 초기 롤백 기준은 `bdf773754fddb49d50314f6646255fdc16b5899b` 및 마지막 성공한 [기존 Pages 실행](https://github.com/pachylab/blog/actions/runs/27900053933)이다. 출시 직전에 현재 `v4`와 마지막 성공 실행을 다시 기록한다.
 - 운영 승인을 받은 뒤 정확한 후보 SHA의 `codex/mvp → v4` PR을 열고 `release-check` 성공을 확인한다. GitHub가 새 검사 이름을 표시한 뒤 보호 규칙을 적용하고 병합한다. 운영 반영과 보호 규칙 적용에는 저장소 소유자 승인이 필요하다.
 
-## 반드시 필요한 사용자 설정
+## 운영 출시 전 사용자 설정
 
 1. [GitHub App 등록](https://github.com/settings/apps/new)에서 운영 App을 만든다. 홈페이지는 `https://pachylab.github.io/blog/`, OAuth callback은 `https://pachylab-blog-preview.vercel.app/api/admin`을 사용한다. 만료되는 사용자 액세스 토큰을 사용하고, 사용하지 않는 웹훅은 비활성화한다. **Only select repositories**에서 `pachylab/blog` 한 곳에만 설치한다.
 2. App 권한은 **Contents 읽기·쓰기**, **Actions 읽기**, **Pull requests 읽기·쓰기**, 자동 부여되는 **Metadata 읽기**다. 미리보기 권한과 비교하면 Pull requests 쓰기는 운영 검토 PR 생성에 필요하다. 미리보기의 자동 배포 상태는 Actions에서 확인하며, 해당 조회에는 Actions 읽기만 필요하다. Pages 배포 권한은 GitHub Actions의 Pages 배포 작업이 사용한다.
@@ -49,7 +49,11 @@
 2. 작업자가 기존 Vercel 프로젝트에서 **병합된 `v4` SHA**로 Production CMS를 별도 배포한다. Vercel [프로젝트 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings)에서 기본 시스템 환경 변수가 노출되어야 한다. 앱은 `VERCEL_ENV=production`과 `VERCEL_GIT_COMMIT_REF=v4`를 확인한다. CMS 호스트는 운영 API와 편집 자원만 제공하고, 공개 블로그는 Pages 주소로 연결한다.
 3. 실제 관리자로 로그인하고, 실제 콘텐츠 1건에 대해 작성·이미지 첨부·검토 요청을 확인한다. 그 PR의 검사 이후 병합을 승인하고 Pages에서 게시글·이미지·SHA를 확인한다. 같은 글을 수정해 이 흐름을 한 번 더 검증한다. 로그아웃 후 쓰기 요청이 거부되는지 확인한다.
 
-기본 관리자 GitHub 사용자 ID는 `262262308`이며, 기본 주소와 브랜치에는 추가 변수가 필요 없다. 미리보기 App의 callback은 `https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin`이다. [기존 Vercel 프로젝트의 환경 변수](https://vercel.com/pachylab/pachylab-blog-preview/settings/environment-variables)에서 미리보기용 Client ID·Secret과 세션 키를 **Preview 전체**에 적용한다. 추가 관리자는 `PACHYLAB_ADMIN_IDS`로 설정할 수 있다.
+기본 관리자 GitHub 사용자 ID는 `262262308`다. 추가 관리자는 `PACHYLAB_ADMIN_IDS`로 설정한다.
+
+## Preview 인증 구성 참고
+
+기존 Preview App의 callback은 `https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin`이다. 해당 App의 자격 증명과 세션 키는 프로젝트의 **Preview 전체**에 설정돼 있다. 로그인 확인 상태와 남은 검증은 [작업 원장](../../WORK_LEDGER.md)에 기록한다.
 
 ## Vercel Preview 자동 배포
 
@@ -80,6 +84,6 @@
 
 ## 검증 경계
 
-출시 경로에서 사용하는 구형 JS-YAML 의존성은 3.15.2로 갱신했다. 나머지 높은 등급 의존성은 현재 설정에서 관리자가 올리는 Markdown이나 이미지로 호출되는 경로가 확인되지 않았다. Favicon 변환은 저장소 아이콘만 읽고, TOML 전면 메타데이터와 그래프는 현재 레이아웃에서 사용하지 않는다.
+W01에서 `gray-matter`의 중첩 `js-yaml` 의존성을 3.15.2로 갱신했다. 직접 의존성은 4.3.2다. 다른 의존성의 위험과 호출 경로는 감사 시점 증거와 최신 lockfile을 기준으로 검토한다. [감사 기록](../baseline/audit.md)
 
 실제 미리보기의 브라우저 검사는 공개 경로, 탐색과 검색, PC·모바일, 편집기 체험, 미인증 쓰기 거부를 다룬다. 모의 GitHub 검사는 운영 앱 권한, 세션 분리, 브랜치 및 PR 검증, 중복 요청, 빌드·배포 실패와 병합 SHA 추적을 다룬다. Preview GitHub App 로그인은 사용자 확인 상태다. 실제 콘텐츠 요청과 자동 배포, 운영 환경 적용은 승인 및 실사용 검증이 필요하다. G0 판정은 기존 상태를 유지한다.

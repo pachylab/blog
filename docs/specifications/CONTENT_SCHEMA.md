@@ -4,21 +4,26 @@
 
 ## 현재
 
-UTF-8 Markdown. 신규 CMS 글은 영문 소문자·숫자·하이픈 slug(최대 80자), 세 개의 최상위 카테고리, 하위 경로 최대 5단계로 저장한다. 기존 편집 가능한 경로에는 호환 규칙이 있다. 서버는 제목(최대 160자), 태그(최대 20개, 각 48자), 본문(250,000바이트), 참조 이미지(PNG/JPEG/GIF/WebP, 개별 2,000,000바이트, 합계 2,900,000바이트)를 검증한다. 첨부는 글 옆 `media/<slug>/<hash>.<ext>`에 저장한다. 메타데이터는 기존 필드를 보존하고 title/tags/created/modified를 갱신한다. `draft: true`는 Quartz 빌드에서 제외된다. 공개 Git에 커밋되면 비공개가 아니다.
+공통 형식은 UTF-8 Markdown이다. 두 편집기는 제목 최대 160자, 태그 최대 20개와 태그별 48자, 본문 최대 250,000바이트를 검사한다. 지원 이미지는 PNG/JPEG/GIF/WebP이며 글과 같은 디렉터리의 `media/<slug>/<hash>.<ext>`에 저장한다. 수정 시 기존 메타데이터를 보존하며 `title`과 `tags`를 반영한다. `created`는 누락된 경우 채우고 `modified`는 저장일로 기록한다.
+
+- [온라인 CMS](../../tools/web/content.mjs)는 신규 글을 `physical-ai`, `wiki`, `journal` 아래에 저장한다. slug는 영문 소문자·숫자·하이픈으로 최대 80자이며 `index`는 예약한다. 하위 경로는 최대 5단계와 100자다. 기존 글에는 별도 경로 규칙을 적용한다. 요청당 이미지 최대 12개, 개별 2,000,000바이트와 합계 2,900,000바이트를 검사한다. [관리자 API](../../api/admin.js)의 JSON 한도는 4,200,000바이트다. 저장일은 Asia/Tokyo 날짜다.
+- [로컬 편집기](../../tools/editor/server.mjs)는 동일한 세 카테고리의 바로 아래 Markdown만 편집한다. 이미지 한도는 개당 5 MiB이며 저장일은 UTC 날짜다.
+
+Quartz는 `draft: true`인 Markdown을 공개 출력에서 제외한다. 첨부는 별도로 처리하므로 제외 경로 밖의 이미지가 직접 제공될 수 있다. 공개 Git에 저장한 Markdown과 첨부는 공개 자료로 취급한다.
 
 ## W04 목표
 
-| 필드 | 규칙 |
-| --- | --- |
-| title | 필수 문자열, 1~160자 |
-| description | 새 글 권장, 본문 요약 160자 이내 |
-| type | 새 글 필수: concept, technical-note, tutorial, experiment, paper-review, research-note, writeup, project, journal |
-| status | 선택: working, reviewed, maintained. 문서 성숙도일 뿐 배포 상태 아님 |
-| created / modified / published | ISO YYYY-MM-DD, 수정일은 생성일 이상; 발행일은 최초 실제 공개 기준으로 결정 |
-| tags | 선택 문자열 목록, 기존 서버 한도 유지 |
-| draft | Boolean. true는 공개 렌더 제외. 비공개 보장 아님 |
-| listing | Boolean. 인덱스 페이지 true, 일반 글 false 또는 생략 |
-| aliases | 이전 경로의 호환용 slug; 예약·중복·순환 금지 |
+| 필드                           | 규칙                                                                                                              |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| title                          | 필수 문자열, 1~160자                                                                                              |
+| description                    | 새 글 권장, 본문 요약 160자 이내                                                                                  |
+| type                           | 새 글 필수: concept, technical-note, tutorial, experiment, paper-review, research-note, writeup, project, journal |
+| status                         | 선택: working, reviewed, maintained. 문서 성숙도일 뿐 배포 상태 아님                                              |
+| created / modified / published | ISO YYYY-MM-DD, 수정일은 생성일 이상; 발행일은 최초 실제 공개 기준으로 결정                                       |
+| tags                           | 선택 문자열 목록, 기존 서버 한도 유지                                                                             |
+| draft                          | Boolean. true는 공개 렌더 제외. 비공개 보장 아님                                                                  |
+| listing                        | Boolean. 인덱스 페이지 true, 일반 글 false 또는 생략                                                              |
+| aliases                        | 이전 경로의 호환용 slug; 예약·중복·순환 금지                                                                      |
 
 ```yaml
 ---
