@@ -297,6 +297,32 @@ test("deletion protects singular aliases, physical routes and references to owne
   }
 })
 
+test("deletion treats wiki links in code examples as literals but keeps real references", async () => {
+  const path = "content/physical-ai/first.md"
+  const examples = [
+    "Inline example: `[[legacy/first]]`.",
+    "",
+    "```markdown",
+    "![[physical-ai/media/first/a.png]]",
+    "[[legacy/first]]",
+    "```",
+  ].join("\n")
+  async function review(suffix) {
+    const git = fakeGit(defaults, {
+      [path]: "---\ntitle: First\nalias: legacy/first\n---\nSample",
+      "content/wiki/examples.md": examples + suffix,
+    })
+    return changeDocument(
+      git.api,
+      { ...(await expected(git)), path, revision: git.entries.get(path).sha, dryRun: true },
+      previewTarget,
+      "delete",
+    )
+  }
+  assert.ok((await review("")).confirmation)
+  await assert.rejects(review("\n\n[[legacy/first|`First` reference]]"), { status: 409 })
+})
+
 test("deletion does not block an unrelated article with the same media-owner slug", async () => {
   const path = "content/physical-ai/first.md"
   const git = fakeGit(defaults, {

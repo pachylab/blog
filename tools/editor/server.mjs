@@ -432,6 +432,7 @@ async function json(req) {
 const pages = new Map([
   ["/", ["index.html", "text/html"]],
   ["/editor.js", ["editor.js", "application/javascript"]],
+  ["/markdown-input.js", ["../web/admin/markdown-input.js", "application/javascript"]],
   ["/editor.css", ["editor.css", "text/css"]],
 ])
 const mutations = new Map([

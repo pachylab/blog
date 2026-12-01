@@ -2,7 +2,7 @@
 
 - [현재 공개 블로그](https://pachylab.github.io/blog/)는 GitHub Pages의 `v4`를 제공한다.
 - [개발 미리보기](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/)와 [편집기 체험](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin-demo)은 계속 사용할 수 있다.
-- [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 저장·발행은 별도 검증한다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.
+- [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 관리자 글·이미지 저장과 자동 배포 복구를 확인했으며, 수정·재발행과 로그아웃을 실계정으로 확인할 차례다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.
 
 ## W01 기준 실행
 

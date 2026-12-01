@@ -101,6 +101,19 @@ jobs:
         run: npm ci --prefix tools/web/verification --no-audit --no-fund
       - name: Install Chromium
         run: tools/web/verification/node_modules/.bin/playwright install --with-deps chromium
+      - name: Restore verified Preview files for isolated editor checks
+        uses: actions/download-artifact@v4
+        with:
+          name: pachylab-mvp-preview
+          path: public
+      - name: Install project dependencies for browser fixtures
+        run: npm ci --no-audit --no-fund
+      - name: Check the editor and literal search in isolated Chromium
+        env:
+          PACHYLAB_BROWSER_EVIDENCE: browser-evidence/isolated
+        run: |
+          node tools/web/verification/cms.mjs
+          node tools/web/verification/search.mjs
       - name: Verify hosted Preview in Chromium
         run: node tools/web/verification/check.mjs https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app "$GITHUB_SHA" browser-evidence
       - uses: actions/upload-artifact@v4

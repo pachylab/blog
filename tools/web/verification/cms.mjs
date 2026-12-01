@@ -50,10 +50,10 @@ function commit(value) {
   return sha
 }
 
-function addRemoteEdit() {
+function addRemoteEdit(body = "\n서로 다른 원격 본문\n") {
   const { tree: currentTree } = commits.get(head)
   const entries = trees.get(currentTree)
-  const raw = Buffer.from("---\ntitle: 글 제목\nmodified: 2026-01-03\n---\n\n서로 다른 원격 본문\n")
+  const raw = Buffer.from("---\ntitle: 글 제목\nmodified: 2026-01-03\n---\n" + body)
   head = commit({
     message: "Test concurrent remote edit",
     tree: tree(
@@ -432,6 +432,34 @@ try {
     evidence,
     countRefUpdates: () => calls.filter(([method]) => method === "PATCH").length,
   })
+  const mixed = "\r\n첫 줄\n둘째 줄  \r\n마지막 줄"
+  addRemoteEdit(mixed)
+  const mixedPage = await context.newPage()
+  try {
+    await mixedPage.goto(origin + "/api/admin")
+    await mixedPage.locator("#notes button").filter({ hasText: "글 제목" }).click()
+    const body = mixedPage.locator("#markdown")
+    await mixedPage.waitForFunction(() =>
+      document.querySelector("#markdown").value.includes("둘째 줄"),
+    )
+    await body.focus()
+    await body.evaluate((field) => {
+      const start = field.value.indexOf("둘")
+      field.setSelectionRange(start, start + 1)
+    })
+    await mixedPage.keyboard.insertText("두")
+    const saved = mixedPage.waitForResponse(
+      (r) => new URL(r.url()).searchParams.get("action") === "publish",
+    )
+    await mixedPage.locator("#commit").click()
+    assert.equal((await saved).status(), 200)
+    const opened = await mixedPage.request.get(
+      origin + "/api/admin?" + new URLSearchParams({ action: "note", path: file }),
+    )
+    assert.equal((await opened.json()).markdown, mixed.replace("둘", "두"))
+  } finally {
+    await mixedPage.close()
+  }
   assert.deepEqual(errors, [])
   console.log(
     "Mock CMS browser passed: scoped mock login, search, one-commit image + Markdown, build and deploy failures, exact live URL, conflict and merge.",

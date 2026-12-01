@@ -1,3 +1,5 @@
+import { markdownInput } from "./markdown-input.js"
+
 const field = (id) => document.getElementById(id)
 const status = field("status")
 const form = field("note-form")
@@ -8,7 +10,7 @@ let changed = false
 let structure
 let selectedPath
 let selectedCategory
-let loadedMarkdown = ""
+const body = markdownInput(field("markdown"))
 let writable = true
 
 function say(message, error = false) {
@@ -127,9 +129,6 @@ function showNewDestination() {
 }
 
 function note() {
-  const edited = field("markdown").value
-  // A textarea normalizes CRLF even when only the title or metadata changes.
-  const markdown = edited === loadedMarkdown.replace(/\r\n?/g, "\n") ? loadedMarkdown : edited
   return {
     ...key(),
     metadata: metadata(),
@@ -138,7 +137,7 @@ function note() {
       .value.split(",")
       .map((value) => value.trim())
       .filter(Boolean),
-    markdown,
+    markdown: body.read(),
     revision,
   }
 }
@@ -163,8 +162,7 @@ function populate(data) {
   field("slug").value = data?.slug ?? ""
   field("title").value = data?.title ?? ""
   field("tags").value = data?.tags.join(", ") ?? ""
-  loadedMarkdown = data?.markdown ?? ""
-  field("markdown").value = loadedMarkdown
+  body.reset(data?.markdown ?? "")
   revision = data?.revision ?? null
   changed = false
   field("slug").readOnly = Boolean(revision)
@@ -246,6 +244,7 @@ field("apply-template").addEventListener("click", () => {
   if (!template) return say("먼저 문서 유형을 선택하세요.", true)
   if (field("markdown").value && !window.confirm("기존 본문을 유형별 서식으로 바꿀까요?")) return
   field("markdown").value = template.body
+  body.read()
   changed = true
   setCommitState()
 })
@@ -296,6 +295,7 @@ field("image").addEventListener("change", () =>
         markdown.selectionEnd,
         "end",
       )
+      body.read(markdown.selectionEnd)
       changed = true
       field("slug").readOnly = true
       field("category").disabled = true

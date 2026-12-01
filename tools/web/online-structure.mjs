@@ -258,6 +258,25 @@ function linkKey(value) {
   }
 }
 
+function incomingLinkTargets(content) {
+  const targets = []
+  const outsideCode = []
+  let start = 0
+  visit(parser.parse(content), (node) => {
+    if (typeof node.url === "string") targets.push(node.url)
+    if (node.type === "code" || node.type === "inlineCode") {
+      outsideCode.push(content.slice(start, node.position.start.offset))
+      start = node.position.end.offset
+    }
+  })
+  outsideCode.push(content.slice(start))
+  // Keep Markdown formatting in wiki labels while removing literal code examples.
+  for (const match of outsideCode.join(" ").matchAll(/\[\[([^|\]#]+)[^\]]*\]\]/gu)) {
+    targets.push(match[1].trim())
+  }
+  return targets
+}
+
 async function noIncomingLinks(store, state, path, route, aliases) {
   const knownRoutes = [route, ...aliases].map(linkKey)
   const fileKeys = [
@@ -279,13 +298,7 @@ async function noIncomingLinks(store, state, path, route, aliases) {
     if (other.path === path) continue
     const { content, data } = await readNote(store, other, { includeDrafts: true })
     const base = new URL(publicNoteUrl(state.registry, other.path, data), origins[1])
-    const candidates = [...content.matchAll(/\[\[([^|\]#]+)[^\]]*\]\]/gu)].map((match) =>
-      match[1].trim(),
-    )
-    visit(parser.parse(content), (node) => {
-      if (typeof node.url === "string") candidates.push(node.url)
-    })
-    for (const link of candidates) {
+    for (const link of incomingLinkTargets(content)) {
       const plain = link.split(/[?#]/, 1)[0]
       const reference = linkKey(plain)
       const isLocalPath = !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(link)

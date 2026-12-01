@@ -108,12 +108,17 @@ try {
   }
   await shot(desktop, "blog-home")
   await desktop.locator(".search-button").click()
-  const detailRoute = "wiki/security/pwn"
-  const detailName =
-    visibleCategories.find((category) => category.urlPath === detailRoute)?.name ?? "System Hacking"
+  const index = await desktop.evaluate(async () => await fetchData)
+  const indexedArticles = Object.keys(index).filter(
+    (slug) => slug !== "index" && !slug.endsWith("/index"),
+  )
+  const detailSlug = indexedArticles.find((slug) => slug.includes("/")) ?? indexedArticles[0]
+  assert.ok(detailSlug, "The public search index must contain an existing article")
+  const detailName = index[detailSlug].title
   await desktop.locator(".search-bar").fill(detailName)
-  await desktop.locator(`.result-card[href$="/blog/${detailRoute}/"]`).first().click()
-  await desktop.getByRole("heading", { name: detailName, exact: true }).waitFor()
+  const selector = await desktop.evaluate((slug) => ".result-card#" + CSS.escape(slug), detailSlug)
+  await desktop.locator(selector).click()
+  await desktop.getByRole("heading", { name: detailName, exact: true }).first().waitFor()
   await shot(desktop, "blog-detail")
   for (const category of roots) {
     await openBlog(desktop, origin + "/blog/" + category.urlPath + "/")

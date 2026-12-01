@@ -1,3 +1,4 @@
+import { markdownInput } from "./markdown-input.js"
 import { structureManagement } from "./structure.js"
 
 const field = (id) => document.getElementById(id)
@@ -130,8 +131,7 @@ export function startEditor(api, { demo = false } = {}) {
   let structure
   let openedNote
   let initialMetadata = {}
-  let sourceMarkdown = ""
-  let displayedMarkdown = ""
+  const body = markdownInput(markdown)
   const selectedNotes = new Map()
   let categoriesByPath = []
   let notes = []
@@ -217,7 +217,7 @@ export function startEditor(api, { demo = false } = {}) {
         .value.split(",")
         .map((value) => value.trim())
         .filter(Boolean),
-      markdown: markdown.value === displayedMarkdown ? sourceMarkdown : markdown.value,
+      markdown: body.read(),
       images: images.map((item) => item.bytes),
       metadata,
     }
@@ -297,9 +297,7 @@ export function startEditor(api, { demo = false } = {}) {
     ]
       .filter(Boolean)
       .join(" · ")
-    sourceMarkdown = data?.markdown ?? ""
-    markdown.value = sourceMarkdown
-    displayedMarkdown = markdown.value
+    body.reset(data?.markdown ?? "")
     const locked = Boolean(currentPath) || images.length > 0
     category.disabled = locked
     field("subcategory").readOnly = locked
@@ -351,6 +349,7 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   function markChanged() {
+    body.read()
     dirty = true
     pendingDraft = true
     updatePath()
