@@ -1,5 +1,5 @@
 import { publication } from "../tools/web/publication.mjs"
-import { deploymentTarget, previewTarget } from "../tools/web/targets.mjs"
+import { deploymentTarget, previewTarget, productionTarget } from "../tools/web/targets.mjs"
 import { renderAdminPage } from "../tools/web/admin-page.mjs"
 import {
   CmsError,
@@ -71,7 +71,8 @@ async function json(req) {
 
 export function createAdmin({ env = process.env, request = fetch, now = Date.now } = {}) {
   const config = readConfig(env)
-  const target = deploymentTarget(env) ?? previewTarget
+  const target =
+    deploymentTarget(env) ?? (env.VERCEL_ENV === "production" ? productionTarget : previewTarget)
   return async function admin(req, res) {
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("X-Content-Type-Options", "nosniff")

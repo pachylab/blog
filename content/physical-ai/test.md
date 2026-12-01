@@ -1,5 +1,6 @@
 ---
 title: 테스트
+draft: true
 tags: []
 created: 2026-12-01
 modified: 2026-12-02

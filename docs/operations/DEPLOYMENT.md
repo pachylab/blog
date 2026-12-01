@@ -1,6 +1,6 @@
 # 배포 및 운영 출시 가이드
 
-- [현재 공개 블로그](https://pachylab.github.io/blog/)는 GitHub Pages의 `v4`를 제공한다.
+- [Vercel 정식 블로그](https://pachylab-blog-preview.vercel.app/)는 루트에서 `/blog/`로 연결된다. 이 출시 브랜치의 커밋을 기존 프로젝트의 Production에 배포하고 `/blog/build-version.json`을 해당 커밋과 대조한다. 아래 GitHub Pages 및 `v4` 절차는 별도의 배포 경로다.
 - [개발 미리보기](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/)와 [편집기 체험](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin-demo)은 계속 사용할 수 있다.
 - [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 관리자 글·이미지 저장과 자동 배포 복구를 확인했으며, 수정·재발행과 로그아웃을 실계정으로 확인할 차례다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.
 

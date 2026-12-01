@@ -25,7 +25,13 @@ import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-c
 import { readRegistry } from "./registry-state.mjs"
 import { readTemplates } from "./online-templates.mjs"
 import { parser } from "./markdown.mjs"
-import { previewTarget, productionTarget, repository, repositoryId } from "./targets.mjs"
+import {
+  pagesOrigin,
+  previewTarget,
+  productionTarget,
+  repository,
+  repositoryId,
+} from "./targets.mjs"
 
 const jsonBlob = (value) => Buffer.from(JSON.stringify(value, null, 2) + "\n").toString("base64")
 const file = (path, sha) => ({ path, mode: "100644", type: "blob", sha })
@@ -287,7 +293,7 @@ async function noIncomingLinks(store, state, path, route, aliases) {
     posix.basename(path),
     ...knownRoutes.map((value) => value.replace(/^\/blog\//, "")),
   ].map(linkKey)
-  const origins = [previewTarget.blogOrigin, productionTarget.blogOrigin]
+  const origins = [previewTarget.blogOrigin, productionTarget.blogOrigin, pagesOrigin]
   const ownedSlug = posix.basename(path, ".md")
   const ownedPhysical = linkKey(posix.join(posix.dirname(path), "media", ownedSlug)) + "/"
   const originalRoute = publicNoteUrl(state.registry, path)

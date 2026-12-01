@@ -3,7 +3,7 @@ import GithubSlugger, { slug } from "github-slugger"
 import { toString } from "mdast-util-to-string"
 import { visit } from "unist-util-visit"
 import { parser } from "../web/markdown.mjs"
-import { previewTarget, productionTarget } from "../web/targets.mjs"
+import { pagesOrigin, previewTarget, productionTarget } from "../web/targets.mjs"
 import { ContentIssue } from "./issue.mjs"
 
 // The currently public About source already contains these six unresolved paths.
@@ -16,7 +16,7 @@ const existingAbout = new Set([
   "[[maps/crypto|Cryptography]]",
   "[[maps/cs|Computer Science]]",
 ])
-const origins = new Set([previewTarget.blogOrigin, productionTarget.blogOrigin])
+const origins = new Set([previewTarget.blogOrigin, productionTarget.blogOrigin, pagesOrigin])
 const staticRoutes = new Set(["favicon.ico", "sitemap.xml", "index.xml", "build-version.json"])
 const wikiReferences = /!?\[\[([^|\]\n]+)(?:\|[^\]\n]*)?\]\]/g
 

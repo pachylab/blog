@@ -1,5 +1,7 @@
 # 작업 원장
 
+Vercel 정식 주소용 출시 후보는 검증된 미리보기 `a1847a276fdb698ffdf49428e7955de479b2ce49`를 기준으로 한다. 운영 산출물의 19개 경로와 대표 URL을 390px·1440px에서 확인했다. 테스트 글과 소유 JPG는 출시 브랜치에서 초안 처리했으며 미리보기 원본은 보존했다. 자동 테스트 136개가 통과했다. 교체 전 Vercel Production은 `dpl_9CaK3NUWseCWTBs7cyPzJte6JVpL`이다.
+
 검증 기록은 2026-12-02 KST까지 반영한다. W01 개발 기준은 `301446fcf941411212d9e0337a2659486e277938`, W02 문서 브랜치의 원본은 `9988efdf1d148abdbd646fba61db5a6bd8d43685`, 운영 `v4` 기준은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.
 
 상태는 PASS(검사 통과), FAIL(실패), USER_CONFIRMED(사용자 확인), PARTIAL(일부 확인), READY_FOR_REVIEW(검토 후보), USER_ACTION_REQUIRED(실제 관리자 또는 소유자 조치 필요), BLOCKED(선행 조건 부족), NOT_RUN(미실행)으로 기록한다. 이전 원장과 G0 증거는 [보존 기록](docs/archive/phase-0/README.md)에 있다.

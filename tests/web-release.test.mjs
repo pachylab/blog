@@ -49,7 +49,9 @@ function pull(branch = reviewRef, sha = proposed, fields = {}) {
 test("hosting environment fixes the repository branch and callback origin", () => {
   assert.equal(deploymentTarget({}), previewTarget)
   assert.equal(deploymentTarget(productionEnv), productionTarget)
+  assert.equal(productionTarget.blogOrigin, "https://pachylab-blog-preview.vercel.app")
   for (const mismatch of [
+    { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "codex/vercel-public-release" },
     { ...productionEnv, VERCEL_ENV: "preview" },
     { ...productionEnv, VERCEL_GIT_COMMIT_REF: "codex/mvp" },
     { ...productionEnv, PACHYLAB_CMS_MODE: "preview" },

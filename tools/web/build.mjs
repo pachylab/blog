@@ -1,16 +1,17 @@
 import { execFileSync } from "node:child_process"
 import { build } from "esbuild"
-import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { readArchiveDates } from "../content/archive-dates.mjs"
 import { collectContent } from "../content/collect.mjs"
 import { readCheckoutTemplates } from "../content/templates.mjs"
 import { renderAdminPage } from "./admin-page.mjs"
-import { deploymentTarget, productionTarget } from "./targets.mjs"
+import { deploymentTarget, pagesOrigin, productionTarget } from "./targets.mjs"
 
 const pages = process.argv[2] === "--pages"
-const target = pages ? productionTarget : deploymentTarget(process.env)
+const production = process.env.VERCEL_ENV === "production"
+const target = pages || production ? productionTarget : deploymentTarget(process.env)
 if (!target) throw new Error("The CMS deployment target and Git branch do not match.")
 
 let revision = pages ? process.env.GITHUB_SHA : process.env.VERCEL_GIT_COMMIT_SHA
@@ -40,7 +41,7 @@ if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
 }
 
 const output = pages ? "public" : "public/blog"
-const host = new URL(target.blogOrigin).host
+const host = new URL(pages ? pagesOrigin : target.blogOrigin).host
 const encodedDates = process.env.PACHYLAB_PREVIEW_GIT_DATES
 const archiveDates =
   !pages && target.mode === "preview" && encodedDates !== undefined
@@ -75,20 +76,15 @@ try {
 await writeFile(output + "/build-version.json", JSON.stringify({ revision }) + "\n")
 
 if (!pages) {
-  const production = target.mode === "production"
-  if (production) {
-    for (const name of await readdir(output)) {
-      if (!["static", "favicon.ico"].includes(name)) {
-        await rm(output + "/" + name, { recursive: true })
-      }
-    }
-  }
-  await writeFile("public/robots.txt", "User-agent: *\nDisallow: /\n")
+  const robots = production
+    ? `User-agent: *\nDisallow: /api/\nDisallow: /admin\nSitemap: ${target.blogOrigin}/blog/sitemap.xml\n`
+    : "User-agent: *\nDisallow: /\n"
+  await writeFile("public/robots.txt", robots)
+  await cp(output + "/404.html", "public/404.html")
   await mkdir("public/admin", { recursive: true })
   await cp("tools/web/admin", "public/admin", { recursive: true, force: true })
   await cp("tools/web/admin-frame.html", "public/admin-frame.html")
   if (!production) {
-    await cp(output + "/404.html", "public/404.html")
     await writeFile(
       "public/admin-demo.html",
       renderAdminPage({ demo: true, templates: await readCheckoutTemplates() }),

@@ -1,8 +1,10 @@
 export const repository = "pachylab/blog"
 export const repositoryId = 1247492506
 export const gitRoot = "/repos/" + repository
+export const pagesOrigin = "https://pachylab.github.io"
 
 const previewOrigin = "https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app"
+const productionOrigin = "https://pachylab-blog-preview.vercel.app"
 export const previewTarget = Object.freeze({
   mode: "preview",
   branch: "codex/mvp",
@@ -13,8 +15,8 @@ export const previewTarget = Object.freeze({
 export const productionTarget = Object.freeze({
   mode: "production",
   branch: "v4",
-  adminOrigin: "https://pachylab-blog-preview.vercel.app",
-  blogOrigin: "https://pachylab.github.io",
+  adminOrigin: productionOrigin,
+  blogOrigin: productionOrigin,
   workflow: "deploy.yaml",
 })
 
