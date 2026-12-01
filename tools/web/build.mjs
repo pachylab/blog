@@ -9,6 +9,13 @@ const target = pages ? productionTarget : deploymentTarget(process.env)
 if (!target) throw new Error("The CMS deployment target and Git branch do not match.")
 
 let revision = pages ? process.env.GITHUB_SHA : process.env.VERCEL_GIT_COMMIT_SHA
+if (target.mode === "preview" && process.env.PACHYLAB_PREVIEW_REVISION !== undefined) {
+  const archivedRevision = process.env.PACHYLAB_PREVIEW_REVISION
+  if (!/^[a-f0-9]{40}$/.test(archivedRevision) || (revision && revision !== archivedRevision)) {
+    throw new Error("The Vercel Preview source SHA is invalid or conflicts with provider metadata.")
+  }
+  revision = archivedRevision
+}
 if (pages || !revision) {
   try {
     const checkout = execFileSync("git", ["rev-parse", "HEAD"], {

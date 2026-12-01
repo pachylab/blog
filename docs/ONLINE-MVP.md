@@ -25,7 +25,7 @@
 ## 반드시 필요한 사용자 설정
 
 1. [GitHub App 등록](https://github.com/settings/apps/new)에서 운영 App을 만든다. 홈페이지는 `https://pachylab.github.io/blog/`, OAuth callback은 `https://pachylab-blog-preview.vercel.app/api/admin`을 사용한다. 만료되는 사용자 액세스 토큰을 사용하고, 사용하지 않는 웹훅은 비활성화한다. **Only select repositories**에서 `pachylab/blog` 한 곳에만 설치한다.
-2. App 권한은 **Contents 읽기·쓰기**, **Actions 읽기**, **Pull requests 읽기·쓰기**, 자동 부여되는 **Metadata 읽기**다. 미리보기 권한과 비교하면 Pull requests 쓰기는 운영 검토 PR 생성에 필요하다. Commit statuses 읽기는 Vercel 상태를 보는 미리보기 App에만 필요하다. Pages 배포 권한은 GitHub Actions의 Pages 배포 작업이 사용한다.
+2. App 권한은 **Contents 읽기·쓰기**, **Actions 읽기**, **Pull requests 읽기·쓰기**, 자동 부여되는 **Metadata 읽기**다. 미리보기 권한과 비교하면 Pull requests 쓰기는 운영 검토 PR 생성에 필요하다. 미리보기의 자동 배포 상태는 Actions에서 확인하며, 해당 조회에는 Actions 읽기만 필요하다. Pages 배포 권한은 GitHub Actions의 Pages 배포 작업이 사용한다.
 3. [Vercel 환경 변수](https://vercel.com/pachylab/pachylab-blog-preview/settings/environment-variables)에서 아래 값을 **Production**에만 등록한다. 기존 프로젝트와 확인된 기본 Vercel 도메인을 사용한다.
 
    | 변수                                | 값                                                                                |
@@ -44,15 +44,35 @@
 1. 작업자가 승인된 초기 PR의 변경과 검사를 확인하고 병합 후 Pages를 검증한다. [홈](https://pachylab.github.io/blog/), [Wiki](https://pachylab.github.io/blog/wiki/), [About](https://pachylab.github.io/blog/about), [Physical AI](https://pachylab.github.io/blog/physical-ai/), 사이트맵 및 버전 표식의 SHA를 확인한다.
 2. 작업자가 기존 Vercel 프로젝트에서 **병합된 `v4` SHA**로 Production CMS를 별도 배포한다. Vercel [프로젝트 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings)에서 기본 시스템 환경 변수가 노출되어야 한다. 앱은 `VERCEL_ENV=production`과 `VERCEL_GIT_COMMIT_REF=v4`를 확인한다. CMS 호스트는 운영 API와 편집 자원만 제공하고, 공개 블로그는 Pages 주소로 연결한다.
 3. 실제 관리자로 로그인하고, 실제 콘텐츠 1건에 대해 작성·이미지 첨부·검토 요청을 확인한다. 그 PR의 검사 이후 병합을 승인하고 Pages에서 게시글·이미지·SHA를 확인한다. 같은 글을 수정해 이 흐름을 한 번 더 검증한다. 로그아웃 후 쓰기 요청이 거부되는지 확인한다.
-4. 미리보기까지 자동 발행하려면 [Vercel Git 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings/git)에서 `pachylab/blog` 연결을 승인한다. 저장소의 Vercel 설정은 Git 자동 배포를 `codex/mvp`에만 허용하고 Vercel 빌드 내부에서 타입·포맷 검사와 테스트를 실행한다. 빌드 중 Vercel이 변환하는 `vercel.json`의 저장소 원본 포맷은 GitHub Actions에서 검사한다. 기존 Deploy Hook 값이 있다면 해당 트리거는 정리한다. 저장소에 별도 Vercel 토큰이나 Hook 비밀은 필요하지 않다. 연결이 비어 있는 동안 수동 미리보기 배포와 CMS 자동 발행의 상태를 따로 판단한다.
 
-기본 관리자 GitHub 사용자 ID는 `262262308`이며, 기본 주소와 브랜치에는 추가 변수가 필요 없다. 나중에 미리보기 관리자 쓰기가 필요하면 [미리보기 관리자 주소](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)를 callback으로 사용하는 별도 App과 세션 키를 Vercel Preview에 등록한다. 추가 관리자가 필요한 경우에만 `PACHYLAB_ADMIN_IDS`를 설정한다.
+기본 관리자 GitHub 사용자 ID는 `262262308`이며, 기본 주소와 브랜치에는 추가 변수가 필요 없다. 미리보기 App의 callback은 `https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin`이다. [기존 Vercel 프로젝트의 환경 변수](https://vercel.com/pachylab/pachylab-blog-preview/settings/environment-variables)에서 미리보기용 Client ID·Secret과 세션 키를 **Preview 전체**에 적용한다. 추가 관리자는 `PACHYLAB_ADMIN_IDS`로 설정할 수 있다.
+
+## Vercel Preview 자동 배포
+
+`pachylab/blog`의 `codex/mvp` push가 [워크플로](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)를 시작한다. 검사·테스트·빌드를 통과한 SHA의 Git 아카이브를 Vercel CLI 68.0.0으로 기존 `pachylab-blog-preview` 프로젝트의 **Preview**에 올린다. 배포가 준비되면 프로젝트, Preview 대상, SHA 표식과 관리자 엔드포인트를 확인한 후 기존 주소에 할당한다. 주소에서 다시 검증하지 못하면 직전 배포로 복구한다. 재실행 중 더 새 커밋이 생기면 예전 커밋의 주소 할당을 중단한다.
+
+자동 배포에는 GitHub Actions 환경 `pachylab-preview`의 `VERCEL_TOKEN` 비밀 한 개만 필요하다. 프로젝트·팀 ID는 배포 코드에 고정한다. 현재 Vercel에 연결된 GitHub 계정과 Deploy Hook은 이 과정에 관여하지 않는다. Vercel은 배포할 때 프로젝트의 전체 Preview 환경 변수를 적용한다.
+
+1. 기존에 승인된 이 프로젝트 배포 토큰이 있으면 재사용한다. 새 토큰이 필요하면 기존 Vercel 계정으로 로그인한 로컬 CLI에서 아래 [프로젝트 범위 토큰](https://vercel.com/docs/cli/tokens)을 생성한다. 이미 인증된 GitHub CLI 세션으로 Actions 환경에 바로 전달하면 값이 화면이나 저장소에 남지 않는다.
+
+   ```bash
+   set -o pipefail
+   npx --yes vercel@68.0.0 tokens create "pachylab-preview-ci" \
+     --project prj_DmUCWr2Teq6TRdkz58S4eSVrC4CE --scope pachylab --json \
+     | jq -er '.token | strings | select(length > 0)' \
+     | gh secret set VERCEL_TOKEN --repo pachylab/blog --env pachylab-preview
+   ```
+
+   [GitHub Environments](https://github.com/pachylab/blog/settings/environments)에서도 `pachylab-preview → Environment secrets → Add secret`에 `VERCEL_TOKEN`을 저장할 수 있다. 이 환경의 배포 브랜치를 `codex/mvp`로 제한할 수 있다.
+
+2. 최신 `codex/mvp` SHA의 [Actions 실행](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)에서 **Re-run failed jobs**를 실행한다. `deploy-preview`와 `remote-browser` 성공 및 [공개 SHA](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)를 확인한다.
+3. 토큰 설정 전에는 Actions에 토큰 누락이 표시된다. 같은 SHA의 수동 미리보기를 확인할 수 있으며, CMS는 이를 Actions 자동 배포와 구분한다. 실계정 로그인 및 CMS를 통한 실제 저장·자동 배포는 설정 후 확인한다.
 
 ## 실패와 롤백
 
 - 빌드나 Pages 배포가 실패하면 연결된 Actions에서 원인을 확인한다. 일시 실패한 작업은 해당 SHA가 여전히 `v4`일 때 다시 실행한다. 아티팩트가 만료됐으면 같은 실행의 전체 작업을 다시 실행한다.
 - 운영 콘텐츠 회귀 시 해당 변경을 되돌리는 새 PR을 열고 같은 보호·검사·배포 절차를 거친다. 초기 출시 변경을 되돌릴 때에도 `release-check`와 Pages 절차를 보존하면서 기존 콘텐츠·사이트 동작을 복원한다. 확인할 기준은 출시 직전 SHA와 주요 공개 주소다.
-- Vercel 미리보기 재시도는 [Deployments](https://vercel.com/pachylab/pachylab-blog-preview/deployments)에서 해당 개발 SHA의 배포를 선택한다. 운영 CMS만 문제가 있으면 마지막으로 검증한 Production CMS 배포를 복구한다.
+- 미리보기 자동 배포 실패는 [Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml)의 해당 SHA에서 실패한 작업을 다시 실행한다. 운영 CMS만 문제가 있으면 마지막으로 검증한 Production CMS 배포를 복구한다.
 
 ## 검증 경계
 

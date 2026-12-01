@@ -164,6 +164,14 @@ try {
   })
   assert.equal(denied.status(), info.enabled ? 401 : 503)
   report.checks.admin = { https: true, session: info, unauthenticatedWriteHttp: denied.status() }
+  if (info.enabled) {
+    const start = await admin.request.get(origin + "/api/admin?action=login", { maxRedirects: 0 })
+    assert.equal(start.status(), 303)
+    const authorize = new URL(start.headers().location)
+    assert.equal(authorize.origin, "https://github.com")
+    assert.equal(authorize.searchParams.get("redirect_uri"), origin + "/api/admin")
+    report.checks.admin.callback = origin + "/api/admin"
+  }
   const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
   observe(demo)
   await verifyDemo(demo, origin, evidence)

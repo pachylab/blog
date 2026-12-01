@@ -10,7 +10,12 @@ const stage = {
   building: "GitHub Actions에서 빌드하고 있습니다.",
   buildFailed: "빌드에 실패했습니다. GitHub에 저장한 커밋과 Actions 로그를 확인하세요.",
   deploying: "빌드가 끝났습니다. 이 커밋의 미리보기 배포를 기다리고 있습니다.",
-  deploymentFailed: "미리보기 배포에 실패했습니다. GitHub 커밋은 보존되어 있습니다.",
+  deploymentFailed:
+    "미리보기 배포에 실패했습니다. Actions 로그를 확인하고 실패한 작업을 다시 실행하세요.",
+  credentialsRequired:
+    "GitHub에 저장했습니다. 자동 배포에 필요한 Actions Vercel 토큰 설정을 기다리고 있습니다.",
+  manualPublished:
+    "이 커밋의 미리보기 공개를 확인했습니다. Actions 자동 배포는 완료되지 않았습니다.",
   review: "운영 발행 검토 요청을 열었습니다. GitHub의 검사 결과를 확인하고 검토 후 병합하세요.",
   reviewClosed: "운영 발행 검토가 병합 없이 닫혔습니다. GitHub에서 요청을 다시 열 수 있습니다.",
   verificationFailed: "원격 브라우저 검사에 실패했습니다. Actions와 배포 기록을 확인하세요.",
@@ -26,6 +31,8 @@ const productionStage = {
 }
 const finalStages = new Set([
   "published",
+  "manualPublished",
+  "credentialsRequired",
   "buildFailed",
   "deploymentFailed",
   "reviewClosed",

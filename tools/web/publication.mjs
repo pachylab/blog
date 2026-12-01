@@ -25,21 +25,65 @@ async function servedPage(origin, path, sha, request) {
   }
 }
 
-async function failedStage(api, target, run) {
+async function productionFailure(api, run) {
   const id = Number(run.id)
   const attempt = run.run_attempt ? "/attempts/" + Number(run.run_attempt) : ""
   const { jobs } = await api(gitRoot + "/actions/runs/" + id + attempt + "/jobs?per_page=100")
-  if (target.mode === "production") {
-    const build = jobs?.find((job) => job.name === "release-check")
-    if (build?.conclusion !== "success") return "buildFailed"
-    return "deploymentFailed"
-  }
-  const verify = jobs?.find((job) => job.name === "verify")
-  const build = verify?.steps?.find((step) =>
-    ["Build Quartz preview", "Run npm run web:build"].includes(step.name),
+  return jobs?.find((job) => job.name === "release-check")?.conclusion === "success"
+    ? "deploymentFailed"
+    : "buildFailed"
+}
+
+async function pendingState(api, target, sha, fallback) {
+  const ref = await api(gitRoot + "/git/ref/heads/" + target.branch)
+  return ref.object?.sha && ref.object.sha !== sha ? "superseded" : fallback
+}
+
+async function previewState(api, target, run, sha, path, request) {
+  const { jobs } = await api(
+    gitRoot + "/actions/runs/" + Number(run.id) + "/jobs?filter=all&per_page=100",
   )
-  if (build?.conclusion !== "success") return "buildFailed"
-  return "verificationFailed"
+  // A failed-job rerun can inherit successful jobs from an earlier attempt.
+  const latest = [...(jobs ?? [])].sort((a, b) => b.id - a.id)
+  const verify = latest.find((job) => job.name === "verify")
+  const deploy = latest.find((job) => job.name === "deploy-preview")
+  const browser = latest.find((job) => job.name === "remote-browser")
+  if (verify?.status && verify.status !== "completed") return { state: "building" }
+  if (verify?.conclusion && verify.conclusion !== "success") return { state: "buildFailed" }
+
+  if (!deploy) {
+    if (run.status !== "completed") return { state: "building" }
+    if (run.conclusion !== "success")
+      return { state: verify?.conclusion === "success" ? "verificationFailed" : "buildFailed" }
+    return (
+      (await servedPage(target.blogOrigin, path, sha, request)) ?? {
+        state: await pendingState(api, target, sha, "deploying"),
+      }
+    )
+  }
+  if (deploy.status !== "completed") return { state: "deploying" }
+  if (deploy.conclusion !== "success") {
+    const live = await servedPage(target.blogOrigin, path, sha, request)
+    if (live?.state === "published") return { ...live, state: "manualPublished" }
+    const credentials = deploy.steps?.find((step) => step.name === "Require Vercel preview token")
+    return {
+      state: await pendingState(
+        api,
+        target,
+        sha,
+        credentials?.conclusion === "failure" ? "credentialsRequired" : "deploymentFailed",
+      ),
+    }
+  }
+  if (browser?.status === "completed" && browser.conclusion !== "success") {
+    return { state: await pendingState(api, target, sha, "verificationFailed") }
+  }
+  if (browser?.conclusion !== "success") return { state: "deploying" }
+  return (
+    (await servedPage(target.blogOrigin, path, sha, request)) ?? {
+      state: await pendingState(api, target, sha, "deploying"),
+    }
+  )
 }
 
 export async function publication(api, input, target, request = fetch) {
@@ -69,35 +113,17 @@ export async function publication(api, input, target, request = fetch) {
   if (!run) return { ...result, state: "queued" }
   result.actions = "https://github.com/" + repository + "/actions/runs/" + Number(run.id)
   if (run.status === "queued" || run.status === "requested") return { ...result, state: "queued" }
+  if (target.mode === "preview") {
+    return { ...result, ...(await previewState(api, target, run, sha, path, request)) }
+  }
   if (run.status !== "completed") return { ...result, state: "building" }
   if (run.conclusion !== "success") {
-    if (target.mode === "preview") {
-      const terminal = await previewDeploymentFailure(api, sha)
-      if (terminal) return { ...result, state: terminal }
-    }
-    return { ...result, state: await failedStage(api, target, run) }
+    return { ...result, state: await productionFailure(api, run) }
   }
-
-  const live = await servedPage(target.blogOrigin, path, sha, request)
-  if (live) return { ...result, ...live }
-  if (target.mode === "preview") {
-    const failure = await previewDeploymentFailure(api, sha)
-    if (failure) return { ...result, state: failure }
-  }
-  const ref = await api(gitRoot + "/git/ref/heads/" + target.branch)
-  if (ref.object?.sha && ref.object.sha !== sha) return { ...result, state: "superseded" }
-  return { ...result, state: "deploying" }
-}
-
-async function previewDeploymentFailure(api, sha) {
-  try {
-    const { statuses } = await api(gitRoot + "/commits/" + sha + "/status")
-    const hosting = statuses?.find(
-      (item) => item.context === "Vercel" || item.context === "Vercel – pachylab-blog-preview",
-    )
-    return ["failure", "error"].includes(hosting?.state) ? "deploymentFailed" : null
-  } catch {
-    // Status metadata is optional. The actual revision marker is still required.
-    return null
+  return {
+    ...result,
+    ...((await servedPage(target.blogOrigin, path, sha, request)) ?? {
+      state: await pendingState(api, target, sha, "deploying"),
+    }),
   }
 }

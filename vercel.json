@@ -114,9 +114,6 @@
     }
   ],
   "git": {
-    "deploymentEnabled": {
-      "**": false,
-      "codex/mvp": true
-    }
+    "deploymentEnabled": false
   }
 }

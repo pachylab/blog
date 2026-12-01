@@ -1,4 +1,4 @@
-name: Verify MVP and build preview
+name: Verify MVP and deploy Vercel Preview
 
 on:
   push:
@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22.16.0
@@ -37,8 +38,47 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  remote-browser:
+  deploy-preview:
+    name: deploy-preview
     needs: verify
+    if: github.repository == 'pachylab/blog' && github.repository_id == '1247492506'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: pachylab-preview
+    concurrency:
+      group: pachylab-blog-preview-alias
+      cancel-in-progress: false
+    outputs:
+      credentials: ${{ steps.credentials.outputs.configured }}
+    steps:
+      - name: Require Vercel preview token
+        id: credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Configure VERCEL_TOKEN in the pachylab-preview Actions environment."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.16.0
+      - run: npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
+      - name: Deploy verified revision to Vercel Preview
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/web/vercel-ci/deploy.mjs
+
+  remote-browser:
+    needs: [verify, deploy-preview]
+    if: always() && needs.verify.result == 'success' && (needs.deploy-preview.result == 'success' || needs.deploy-preview.outputs.credentials == 'false')
     runs-on: ubuntu-22.04
     timeout-minutes: 9
     steps:

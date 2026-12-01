@@ -1,0 +1,7 @@
+{
+  "name": "pachylab-vercel-ci",
+  "private": true,
+  "dependencies": {
+    "vercel": "68.0.0"
+  }
+}

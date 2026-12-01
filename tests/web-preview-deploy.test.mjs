@@ -1,0 +1,147 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { publication } from "../tools/web/publication.mjs"
+import { previewTarget, gitRoot } from "../tools/web/targets.mjs"
+import { checkSite, publishPreview } from "../tools/web/vercel-ci/deploy.mjs"
+
+const sha = "a".repeat(40)
+const previousSha = "b".repeat(40)
+const host = new URL(previewTarget.blogOrigin).hostname
+const current = {
+  id: "dpl_original",
+  project: { id: "prj_DmUCWr2Teq6TRdkz58S4eSVrC4CE" },
+  readyState: "READY",
+  target: null,
+  url: "pachylab-blog-preview-original-pachylab.vercel.app",
+}
+const candidate = {
+  ...current,
+  id: "dpl_candidate",
+  url: "pachylab-blog-preview-candidate-pachylab.vercel.app",
+  meta: { pachylabRevision: sha, pachylabBranch: previewTarget.branch },
+}
+
+function fixture(overrides = {}) {
+  let pointed = current
+  const changes = []
+  const sites = []
+  const args = {
+    sha,
+    checkBranch: async (revision) => assert.equal(revision, sha),
+    lookup: async (alias) => {
+      assert.equal(alias, host)
+      return pointed
+    },
+    stage: async () => candidate,
+    checkSite: async (domain) => {
+      sites.push(domain)
+      return true
+    },
+    assign: async (deployment) => {
+      changes.push(deployment.id)
+      pointed = deployment
+    },
+    ...overrides,
+  }
+  return { args, changes, sites }
+}
+
+test("checked preview deploy verifies the unique URL before changing the existing alias", async () => {
+  const { args, changes, sites } = fixture()
+  assert.equal((await publishPreview(args)).id, candidate.id)
+  assert.deepEqual(changes, [candidate.id])
+  assert.deepEqual(sites, [candidate.url, host])
+})
+
+test("unknown projects, Production, or mismatched commits never change the alias", async () => {
+  for (const change of [
+    { projectId: "prj_other" },
+    { target: "production" },
+    { meta: { ...candidate.meta, pachylabRevision: previousSha } },
+  ]) {
+    const { args, changes } = fixture({ stage: async () => ({ ...candidate, ...change }) })
+    await assert.rejects(publishPreview(args))
+    assert.deepEqual(changes, [])
+  }
+  let checked = 0
+  const stale = fixture({
+    checkBranch: async () => {
+      if (++checked > 1) throw new Error("Branch moved")
+    },
+  })
+  await assert.rejects(publishPreview(stale.args), /Branch moved/)
+  assert.deepEqual(stale.changes, [])
+})
+
+test("an alias that fails verification returns to its previous deployment", async () => {
+  const { args, changes } = fixture({ checkSite: async (domain) => domain !== host })
+  await assert.rejects(publishPreview(args), /existing Preview address/)
+  assert.deepEqual(changes, [candidate.id, current.id])
+})
+
+test("the CMS distinguishes missing credentials, a verified manual deploy and an Actions retry", async () => {
+  let jobs = [
+    { id: 1, name: "verify", status: "completed", conclusion: "success" },
+    {
+      id: 2,
+      name: "deploy-preview",
+      status: "completed",
+      conclusion: "failure",
+      steps: [{ name: "Require Vercel preview token", conclusion: "failure" }],
+    },
+    { id: 3, name: "remote-browser", status: "completed", conclusion: "success" },
+  ]
+  let currentSha = sha
+  let served = previousSha
+  async function api(path) {
+    if (path.startsWith(gitRoot + "/actions/workflows/"))
+      return {
+        workflow_runs: [
+          {
+            id: 12,
+            head_branch: previewTarget.branch,
+            head_sha: sha,
+            status: "completed",
+            conclusion: "failure",
+            run_attempt: 2,
+          },
+        ],
+      }
+    if (path === gitRoot + "/actions/runs/12/jobs?filter=all&per_page=100") return { jobs }
+    if (path === gitRoot + "/git/ref/heads/codex/mvp") return { object: { sha: currentSha } }
+    assert.fail(path)
+  }
+  const request = async (url) =>
+    new URL(url).pathname.endsWith(".json")
+      ? Response.json({ revision: served })
+      : new Response(null, { headers: { "content-type": "text/html" } })
+  const input = { sha, path: "content/physical-ai/test.md" }
+  const read = async () => (await publication(api, input, previewTarget, request)).state
+  assert.equal(await read(), "credentialsRequired")
+  served = sha
+  assert.equal(await read(), "manualPublished")
+  jobs = [...jobs, { id: 4, name: "deploy-preview", status: "in_progress" }]
+  assert.equal(await read(), "deploying")
+  jobs = [...jobs, { id: 5, name: "deploy-preview", status: "completed", conclusion: "success" }]
+  assert.equal(await read(), "published")
+  jobs = [...jobs, { id: 6, name: "remote-browser", status: "completed", conclusion: "failure" }]
+  assert.equal(await read(), "verificationFailed")
+  currentSha = previousSha
+  assert.equal(await read(), "superseded")
+})
+
+test("the staged URL can be checked when the CMS session only accepts the stable hostname", async () => {
+  const requests = []
+  async function request(url) {
+    const location = new URL(url)
+    requests.push(location.pathname + location.search)
+    if (location.pathname.endsWith(".json")) return Response.json({ revision: sha })
+    if (location.hostname === host) return Response.json({ authorized: false, enabled: true })
+    if (location.search) return new Response(null, { status: 403 })
+    return new Response("<h1>CMS</h1>", { headers: { "Content-Type": "text/html" } })
+  }
+  assert.ok(await checkSite(candidate.url, sha, false, request))
+  assert.ok(await checkSite(host, sha, false, request))
+  assert.equal(requests[1], "/api/admin")
+  assert.equal(requests[3], "/api/admin?action=session")
+})

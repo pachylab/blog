@@ -144,24 +144,37 @@ async function request(url, options) {
           head_sha: location.searchParams.get("head_sha"),
           head_branch: "codex/mvp",
           status: "completed",
-          conclusion: publication === "buildFailed" ? "failure" : "success",
+          conclusion: ["buildFailed", "credentialsRequired", "deploymentFailed"].includes(
+            publication,
+          )
+            ? "failure"
+            : "success",
           run_attempt: 1,
         },
       ],
     })
   }
-  if (relative === "/actions/runs/101/attempts/1/jobs") {
+  if (relative === "/actions/runs/101/jobs") {
+    const build = publication === "buildFailed" ? "failure" : "success"
+    const deploy = ["credentialsRequired", "deploymentFailed"].includes(publication)
+      ? "failure"
+      : "success"
     return json({
-      jobs: [{ name: "verify", steps: [{ name: "Build Quartz preview", conclusion: "failure" }] }],
-    })
-  }
-  if (relative.endsWith("/status")) {
-    return json({
-      statuses: [
+      jobs: [
+        { name: "verify", id: 101, status: "completed", conclusion: build },
         {
-          context: "Vercel – pachylab-blog-preview",
-          state: publication === "deploymentFailed" ? "failure" : "pending",
+          name: "deploy-preview",
+          id: 102,
+          status: "completed",
+          conclusion: deploy,
+          steps: [
+            {
+              name: "Require Vercel preview token",
+              conclusion: publication === "credentialsRequired" ? "failure" : "success",
+            },
+          ],
         },
+        { name: "remote-browser", id: 103, status: "completed", conclusion: "success" },
       ],
     })
   }
@@ -251,6 +264,9 @@ try {
   publication = "buildFailed"
   await page.locator("#check-publication").click()
   await page.getByText(/빌드에 실패했습니다/).waitFor()
+  publication = "credentialsRequired"
+  await page.locator("#check-publication").click()
+  await page.getByText(/Vercel 토큰 설정을 기다리고 있습니다/).waitFor()
   publication = "deploymentFailed"
   await page.locator("#check-publication").click()
   await page.getByText(/미리보기 배포에 실패했습니다/).waitFor()
