@@ -1,3 +1,4 @@
+import { categoryForFile, sourceForFile } from "../content/registry.mjs"
 import { startEditor } from "./admin/editor.js"
 import { renderMarkdown } from "./markdown.mjs"
 
@@ -40,10 +41,10 @@ flowchart LR
   },
 ]
 const localAttachments = new Map()
+const config = JSON.parse(document.getElementById("demo-content-config").textContent)
 
 async function demoApi(action, { query, data } = {}) {
-  if (action === "registry")
-    return JSON.parse(document.getElementById("demo-content-config").textContent)
+  if (action === "registry") return config
   if (action === "sample") return examples[0]
   if (action === "notes") {
     const search = query.q.toLocaleLowerCase("ko")
@@ -53,7 +54,19 @@ async function demoApi(action, { query, data } = {}) {
           .toLocaleLowerCase("ko")
           .includes(search),
       )
-      .map(({ path, category, title, modified }) => ({ path, category, title, modified }))
+      .map(({ path, category, title, modified, tags }) => {
+        const classification = categoryForFile(config.registry, path)
+        return {
+          path,
+          category,
+          title,
+          modified,
+          tags,
+          categoryId: classification?.id,
+          categoryLabel: classification?.name,
+          sourceId: sourceForFile(config.registry, path)?.id,
+        }
+      })
   }
   if (action === "note") return examples.find((example) => example.path === query.path)
   if (action === "attach") {

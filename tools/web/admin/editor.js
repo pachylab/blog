@@ -152,6 +152,7 @@ export function startEditor(api, { demo = false } = {}) {
   let lastPublication
   let production = false
   let publicationTimer
+  const compactWorkspace = matchMedia("(max-width: 55rem)")
   const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
   const registryCategories = () => structure?.registry.categories ?? []
   const categoryById = (id) => registryCategories().find((item) => item.id === id)
@@ -166,6 +167,15 @@ export function startEditor(api, { demo = false } = {}) {
       }
       return true
     })
+
+  function showPanel(panel) {
+    const workspace = field("workspace")
+    workspace.dataset.panel = panel
+    for (const name of ["library", "writing"])
+      field("show-" + name).setAttribute("aria-pressed", String(name === panel))
+    if (compactWorkspace.matches && workspace.getBoundingClientRect().top < 0)
+      workspace.scrollIntoView({ block: "start" })
+  }
 
   function say(message, error = false) {
     const output = field("status")
@@ -399,7 +409,7 @@ export function startEditor(api, { demo = false } = {}) {
     replaceOptions("category", editableCategories())
     replaceOptions("document-destination", editableCategories())
     replaceOptions("bulk-destination", editableCategories())
-    replaceOptions("filter-category", registryCategories(), "전체")
+    replaceOptions("filter-category", registryCategories(), "전체 카테고리")
     replaceOptions("filter-source", record.registry.sources, "전체")
     replaceOptions("filter-type", typeOptions, "전체")
     replaceOptions("document-type", typeOptions, "선택")
@@ -450,7 +460,7 @@ export function startEditor(api, { demo = false } = {}) {
             const summary = document.createElement("summary")
             const list = document.createElement("ul")
             details.dataset.categoryChildren = item.id
-            details.open = expanded.get(item.id) ?? parentId === null
+            details.open = expanded.get(item.id) ?? false
             summary.textContent = "하위 분류"
             list.append(...nested)
             details.append(summary, list)
@@ -495,19 +505,37 @@ export function startEditor(api, { demo = false } = {}) {
       const button = document.createElement("button")
       const title = document.createElement("strong")
       const context = document.createElement("span")
+      context.className = "note-meta"
       button.type = "button"
       button.dataset.path = entry.path
       if (entry.path === currentPath) button.setAttribute("aria-current", "true")
       title.textContent = entry.title
-      context.textContent = [
-        entry.categoryLabel ?? categoryName(entry.category),
-        entry.type,
-        entry.status,
-        entry.modified,
-      ]
-        .filter(Boolean)
-        .join(" · ")
+      const category = document.createElement("span")
+      if (entry.route === "/blog/" || entry.path === "content/index.md") {
+        category.textContent = "블로그 홈"
+      } else if (entry.path.endsWith("/index.md")) {
+        const parent = categoryById(categoryById(entry.categoryId)?.parentId)
+        category.textContent = parent ? parent.name + " · 분류 홈" : "분류 홈"
+      } else {
+        category.textContent =
+          entry.categoryLabel || (entry.category ? categoryName(entry.category) : "최상위 페이지")
+      }
+      context.append(category)
+      if (entry.type || entry.status) {
+        const metadata = document.createElement("span")
+        metadata.textContent = [entry.type, entry.status].filter(Boolean).join(" · ")
+        context.append(metadata)
+      }
+      if (entry.modified) {
+        const date = document.createElement("time")
+        date.dateTime = entry.modified
+        date.textContent = entry.modified
+        date.title = "최근 수정 " + entry.modified
+        context.append(date)
+      }
+      button.title = entry.path
       button.append(title, context)
+      item.append(button)
       if (
         manager &&
         entry.editable &&
@@ -530,11 +558,16 @@ export function startEditor(api, { demo = false } = {}) {
           else selectedNotes.delete(entry.path)
           updateBulkControls()
         })
-        item.append(select)
+        const hitArea = document.createElement("label")
+        hitArea.className = "note-select"
+        hitArea.append(select)
+        item.append(hitArea)
       }
-      item.append(button)
       list.append(item)
     }
+    field("list-order").textContent = matches.length
+      ? (field("note-order").selectedOptions[0]?.textContent ?? "")
+      : ""
     field("list-status").textContent = matches.length
       ? matches.length + "개"
       : "표시할 글이 없습니다."
@@ -787,7 +820,7 @@ export function startEditor(api, { demo = false } = {}) {
     if (manager) await manager.load()
     else loadStructure(await api("registry"))
     field("workspace").hidden = false
-    setView(matchMedia("(max-width: 760px)").matches ? "edit" : "split")
+    setView(compactWorkspace.matches ? "edit" : "split")
     const active = storageRead(activeKey)
     if (!active || !openDraft(active === "new" ? null : active)) {
       const old = !demo && storageRead("pachylab-editor-draft-v1")
@@ -798,6 +831,7 @@ export function startEditor(api, { demo = false } = {}) {
         populate(demo ? await api("sample") : undefined)
       }
     }
+    showPanel(dirty ? "writing" : "library")
     if (lastPublication) void checkPublication()
     await refreshNotes()
   }
@@ -825,6 +859,13 @@ export function startEditor(api, { demo = false } = {}) {
     if (document.hidden && pendingDraft) persistDraft()
   })
 
+  field("show-library").addEventListener("click", () => showPanel("library"))
+  field("show-writing").addEventListener("click", () => showPanel("writing"))
+  field("filter-toggle").addEventListener("click", (event) => {
+    const options = field("list-options")
+    options.hidden = !options.hidden
+    event.currentTarget.setAttribute("aria-expanded", String(!options.hidden))
+  })
   field("query").addEventListener("input", () => {
     clearTimeout(searchTimer)
     searchRequest?.abort()
@@ -885,16 +926,25 @@ export function startEditor(api, { demo = false } = {}) {
       if (!canLeave()) return
       if (!openDraft(null)) populate()
     }
+    showPanel("writing")
     field("title").focus()
   })
-  field("notes").addEventListener("click", (event) => {
+  field("notes").addEventListener("click", async (event) => {
     const path = event.target.closest("button[data-path]")?.dataset.path
-    if (!path || path === currentPath) return
-    void run(async () => {
-      if (!canLeave()) return
-      if (!openDraft(path)) populate(await api("note", { query: { path } }))
-      say("")
-    })
+    if (!path || working) return
+    if (path !== currentPath) {
+      await run(async () => {
+        if (!canLeave()) return
+        if (!openDraft(path)) populate(await api("note", { query: { path } }))
+        say("")
+      })
+      if (path !== currentPath) return
+    }
+    showPanel("writing")
+    const heading = field("editor-heading")
+    if (!compactWorkspace.matches && heading.getBoundingClientRect().top < 0)
+      heading.scrollIntoView({ block: "start" })
+    heading.focus({ preventScroll: true })
   })
   field("logout").addEventListener("click", () =>
     run(async () => {

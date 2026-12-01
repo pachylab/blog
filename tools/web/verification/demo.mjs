@@ -13,13 +13,39 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
   const response = await page.goto(origin + "/admin-demo")
   assert.equal(response?.status(), 200)
   await page.getByText("GitHub 저장과 발행은 비활성화되어 있습니다.", { exact: false }).waitFor()
-  await page.getByRole("button", { name: /센서 노트 예제/ }).waitFor()
+  const sample = page.getByRole("button", { name: /센서 노트 예제/ })
+  await sample.waitFor()
+  const first = await sample.boundingBox()
+  assert.ok(first && first.y >= 0 && first.y + first.height <= page.viewportSize().height)
   assert.ok(await page.locator("#commit").isDisabled())
   const preview = page.frameLocator("#preview")
 
   if (mobile) {
+    assert.equal(await page.locator("#writing").isVisible(), false)
+    await page.screenshot({ path: path.join(evidence, "admin-demo-mobile-list.png") })
+    await page.locator("#query").fill("센서")
+    await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
+    await sample.click()
+    assert.equal(await page.locator("#show-writing").getAttribute("aria-pressed"), "true")
+    assert.equal(
+      await page.locator("#editor-heading").evaluate((el) => el === document.activeElement),
+      true,
+    )
     assert.ok(await page.locator("#markdown").isVisible())
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const textarea = page.locator("#markdown")
+    const edited = (await textarea.inputValue()) + "\n임시 편집 중\n"
+    await textarea.fill(edited)
+    await page.locator("#commit").scrollIntoViewIfNeeded()
+    const switcher = await page.locator("#show-library").boundingBox()
+    assert.ok(
+      switcher && switcher.y >= 0 && switcher.y + switcher.height <= page.viewportSize().height,
+    )
+    await page.locator("#show-library").click()
+    assert.equal(await page.locator("#query").inputValue(), "센서")
+    assert.equal(await sample.getAttribute("aria-current"), "true")
+    await sample.click()
+    assert.equal(await textarea.inputValue(), edited)
     await page.getByRole("button", { name: "미리보기", exact: true }).click()
   }
   await preview.locator(".katex").waitFor()
@@ -34,6 +60,14 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
   })
 
   if (!mobile) {
+    await page.getByRole("button", { name: "필터 및 정렬" }).click()
+    await page.locator("#filter-source").selectOption("blog")
+    await page.locator("#filter-tag").fill("센서")
+    await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
+    await sample.waitFor()
+    await page.locator("#filter-tag").fill("")
+    await page.locator("#filter-source").selectOption("")
+    await page.getByRole("button", { name: "필터 및 정렬" }).click()
     await page.locator("#query").fill("이동 평균")
     await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
     await page.locator("#query").fill("")

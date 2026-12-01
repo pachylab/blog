@@ -15,7 +15,7 @@
 - D. 기존 글 `physical-ai/test`를 다시 열어 이미지가 편집기 미리보기에 보이는지 확인한다. 이미지 링크를 보존한 채 한국어 두 줄을 일반 엔터 한 번으로 나누어 입력한다. 다시 저장하고 두 번째 전체 SHA, Actions 실행 및 공개 본문의 변경을 C와 같이 확인한다. 동시 편집 충돌은 승인된 격리 자료로 검사한다.
 - E. **로그아웃**한 뒤 로그인 화면으로 돌아오는지 확인한다. 같은 브라우저의 세션 응답에서 `authorized`가 `false`인지 확인한다. 비인증 쓰기 401 증거는 해당 SHA의 Actions 브라우저 검사에서 확인한다. [세션 상태](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin?action=session)
 
-[원장](../../WORK_LEDGER.md)에 두 전체 SHA와 각 Actions 실행 링크, 글·이미지 주소, 미리보기 및 로그아웃 결과를 기록한다. 두 번의 배포를 확인할 때마다 결과를 남긴다. 현재 B의 작성·첨부·Git 저장은 확인됐다. 다시 확인할 항목은 기존 테스트 글의 편집기 미리보기, D의 수정·재발행, E의 로그아웃이다. 실계정 세션이 필요한 항목은 USER_ACTION_REQUIRED로 기록하고 다른 개발을 병행한다.
+B의 작성·첨부·Git 저장과 D의 수정·재발행을 사용자가 확인했다. 두 번째 사용자 커밋은 `4c647a9b4c048c3ce6a15b8a98f6bc7524029a0d`다. 해당 Preview에서 공개 글과 JPG를 검증했다. 편집기 안의 이미지 육안 확인과 E의 실제 세션 로그아웃은 개별 증거를 기다린다. [작업 원장](../../WORK_LEDGER.md) · [재발행 실행](https://github.com/pachylab/blog/actions/runs/46750412875)
 
 ## W04~W07
 

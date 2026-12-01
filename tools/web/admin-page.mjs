@@ -40,73 +40,86 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
         <a id="installation-settings" href="https://github.com/settings/installations" hidden>GitHub App 설치 설정</a>
         ${production ? "" : '<a class="button-link" href="/admin-demo">편집기 체험</a>'}
       </section>
-      <section id="workspace" hidden aria-label="글 편집">
-        <aside class="dashboard" aria-labelledby="dashboard-title">
+      <section id="workspace" data-panel="library" hidden aria-label="글 편집">
+        <div class="workspace-switch" role="group" aria-label="작업 화면">
+          <button id="show-library" type="button" aria-controls="library" aria-pressed="true">글 목록</button>
+          <button id="show-writing" type="button" aria-controls="writing" aria-pressed="false">편집기</button>
+        </div>
+        <aside id="library" class="dashboard" aria-labelledby="dashboard-title">
           <div class="dashboard-top">
             <h1 id="dashboard-title">게시글</h1>
-            <button type="button" id="new-note">새 글</button>
+            <button type="button" id="new-note"><span aria-hidden="true">＋</span> 새 글</button>
           </div>
-          <label>제목 및 내용 검색 <input id="query" type="search" maxlength="160" /></label>
-          <label>카테고리
-            <select id="filter-category">
-              <option value="all">전체</option>
-            </select>
+          <label class="note-search">
+            <span class="sr-only">제목 및 내용 검색</span>
+            <input id="query" type="search" maxlength="160" placeholder="제목 또는 본문 검색" />
           </label>
-          <details>
-            <summary>목록 필터 및 정렬</summary>
-            <div class="fields compact-fields">
+          <div class="library-filters">
+            <label>
+              <span class="sr-only">카테고리 필터</span>
+              <select id="filter-category"><option value="all">전체 카테고리</option></select>
+            </label>
+            <button id="filter-toggle" type="button" aria-controls="list-options" aria-expanded="false">필터 및 정렬</button>
+            <div id="list-options" class="fields compact-fields" hidden>
               <label>콘텐츠 소스 <select id="filter-source"><option value="">전체</option></select></label>
               <label>유형 <select id="filter-type"><option value="">전체</option></select></label>
               <label>태그 <input id="filter-tag" type="search" maxlength="48" /></label>
-              <label>정렬 <select id="note-order"><option value="modified">최신 수정</option><option value="created">최신 생성</option><option value="published">최신 발행</option><option value="title">제목</option><option value="order">사용자 지정</option><option value="category">분류 순서</option></select></label>
+              <label>정렬 <select id="note-order"><option value="modified">최근 수정순</option><option value="created">최근 작성순</option><option value="published">최근 발행순</option><option value="title">제목순</option><option value="order">사용자 지정순</option><option value="category">분류순</option></select></label>
             </div>
-          </details>
-          <details id="category-tree-panel" open>
-            <summary>분류 트리</summary>
-            <ul id="category-tree" class="category-tree"></ul>
-          </details>
-          <details id="structure-panel" hidden>
-            <summary>콘텐츠 구조 관리</summary>
-            <p class="muted">숨긴 항목도 공개 GitHub에 남습니다. 비공개 초안은 브라우저에 보관하세요.</p>
-            <form id="structure-form" class="compact-fields">
-              <label>관리 대상
-                <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>
-              </label>
-              <label>항목 <select id="structure-item"></select></label>
-              <label>고정 ID <input id="structure-id" required maxlength="80" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
-              <label>표시 이름 <input id="structure-name" required maxlength="100" /></label>
-              <label>설명 <input id="structure-description" maxlength="500" /></label>
-              <label>표시 순서 <input id="structure-order" type="number" min="0" step="1" value="10" required /></label>
-              <label>저장 경로 <input id="structure-path" required placeholder="content/example" maxlength="250" /></label>
-              <label>공개 경로 <input id="structure-url" placeholder="example" maxlength="250" /></label>
-              <label id="structure-parent-label">상위 카테고리 <select id="structure-parent"></select></label>
-              <label id="structure-source-label">소스 <select id="structure-source"></select></label>
-              <label class="inline-control"><input id="structure-enabled" type="checkbox" checked />활성화</label>
-              <label class="inline-control" id="structure-nav-label"><input id="structure-nav" type="checkbox" checked />공개 탐색에 표시</label>
-              <label class="inline-control" id="structure-publish-label"><input id="structure-publish" type="checkbox" checked />공개 발행 허용</label>
-              <label id="structure-access-label">접근 범위 <select id="structure-access"><option value="edit">읽기 및 편집</option><option value="read">읽기</option></select></label>
-              <div class="actions">
-                <button type="submit">변경 검토</button>
-                <button type="button" id="structure-up">위로</button>
-                <button type="button" id="structure-down">아래로</button>
-                <button type="button" id="structure-delete">삭제 검토</button>
-                <button type="button" id="structure-refresh">새로고침</button>
-              </div>
-            </form>
-          </details>
-          <p id="list-status" class="muted" aria-live="polite"></p>
-          <ul id="notes" aria-label="최근 수정순 게시글"></ul>
+          </div>
+          <div class="library-results">
+            <div class="list-summary">
+              <p id="list-status" aria-live="polite">게시글을 불러오는 중…</p>
+              <span id="list-order" class="muted"></span>
+            </div>
+            <ul id="notes" aria-label="게시글 목록"></ul>
+          </div>
           <div id="bulk-controls" hidden class="compact-fields">
             <p id="selected-notes" class="muted" aria-live="polite"></p>
             <label>선택한 글의 새 분류 <select id="bulk-destination"></select></label>
             <button id="bulk-move" type="button">일괄 이동 검토</button>
             <button id="bulk-clear" type="button">선택 해제</button>
           </div>
+          <div class="library-tools">
+            <details id="category-tree-panel">
+              <summary>분류 트리</summary>
+              <ul id="category-tree" class="category-tree"></ul>
+            </details>
+            <details id="structure-panel" hidden>
+              <summary>콘텐츠 구조 관리</summary>
+              <p class="muted">숨긴 항목도 공개 GitHub에 남습니다. 비공개 초안은 브라우저에 보관하세요.</p>
+              <form id="structure-form" class="compact-fields">
+                <label>관리 대상
+                  <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>
+                </label>
+                <label>항목 <select id="structure-item"></select></label>
+                <label>고정 ID <input id="structure-id" required maxlength="80" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
+                <label>표시 이름 <input id="structure-name" required maxlength="100" /></label>
+                <label>설명 <input id="structure-description" maxlength="500" /></label>
+                <label>표시 순서 <input id="structure-order" type="number" min="0" step="1" value="10" required /></label>
+                <label>저장 경로 <input id="structure-path" required placeholder="content/example" maxlength="250" /></label>
+                <label>공개 경로 <input id="structure-url" placeholder="example" maxlength="250" /></label>
+                <label id="structure-parent-label">상위 카테고리 <select id="structure-parent"></select></label>
+                <label id="structure-source-label">소스 <select id="structure-source"></select></label>
+                <label class="inline-control"><input id="structure-enabled" type="checkbox" checked />활성화</label>
+                <label class="inline-control" id="structure-nav-label"><input id="structure-nav" type="checkbox" checked />공개 탐색에 표시</label>
+                <label class="inline-control" id="structure-publish-label"><input id="structure-publish" type="checkbox" checked />공개 발행 허용</label>
+                <label id="structure-access-label">접근 범위 <select id="structure-access"><option value="edit">읽기 및 편집</option><option value="read">읽기</option></select></label>
+                <div class="actions">
+                  <button type="submit">변경 검토</button>
+                  <button type="button" id="structure-up">위로</button>
+                  <button type="button" id="structure-down">아래로</button>
+                  <button type="button" id="structure-delete">삭제 검토</button>
+                  <button type="button" id="structure-refresh">새로고침</button>
+                </div>
+              </form>
+            </details>
+          </div>
         </aside>
-        <div class="writing">
+        <div class="writing" id="writing">
           <form id="note-form">
             <fieldset id="editor-fields">
-              <legend id="editor-heading">새 글 작성</legend>
+              <legend id="editor-heading" tabindex="-1">새 글 작성</legend>
               <label>제목 <input id="title" required maxlength="160" /></label>
               <div class="fields">
                 <label>카테고리

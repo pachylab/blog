@@ -111,6 +111,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   assert.equal((await siblings()).indexOf(id), before + (direction === "up" ? -1 : 1))
 
   const tree = page.locator("#category-tree")
+  await page.locator("#category-tree-panel > summary").click()
   // Keep origin and target visible simultaneously while Chromium performs the native drag.
   for (const summary of await tree.locator("details[open] > summary").all()) {
     if (await summary.isVisible()) await summary.click()
@@ -124,7 +125,9 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   assert.equal(reparent.id, id, "Dragging should move the selected category")
   assert.equal(reparent.value.parentId, "projects")
   assert.equal((await row("categories", id)).parentId, "projects")
+  await page.locator("#category-tree-panel > summary").click()
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator("#show-library").click()
   await select("parent", "wiki")
   await apply(() => review.press("Enter"))
   assert.equal((await row("categories", id)).parentId, "wiki")
@@ -157,6 +160,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   const beforeMove = await note()
   assert.equal(beforeMove.path, file)
   assert.equal(beforeMove.route, target)
+  await page.locator("#show-writing").click()
   await page.locator("#document-structure > summary").click()
   await page.locator("#document-destination").selectOption(id)
   await apply(() => page.locator("#document-move").click(), "move")
@@ -165,6 +169,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   assert.equal(afterMove.route, target)
   assert.equal(afterMove.categoryId, id)
   assert.equal(afterMove.markdown, beforeMove.markdown)
+  await page.locator("#show-library").click()
   await page.locator("#filter-category").selectOption(id)
   await page.locator("#notes button").filter({ hasText: afterMove.title }).waitFor()
   await page.locator("#filter-category").selectOption("physical-ai")
@@ -182,7 +187,8 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   await page.locator("#structure-panel > summary").click()
 
   // A saved note belongs to its physical source even after its logical category changes.
-  await page.getByText("목록 필터 및 정렬", { exact: true }).click()
+  const filterToggle = page.getByRole("button", { name: "필터 및 정렬", exact: true })
+  await filterToggle.click()
   await page.locator("#filter-source").selectOption("lab-source")
   await page.locator("#list-status").filter({ hasText: "표시할 글이 없습니다." }).waitFor()
   await page.locator("#filter-source").selectOption("blog")
@@ -190,7 +196,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   await page.locator("#notes button").filter({ hasText: afterMove.title }).waitFor()
   await page.locator("#note-order").selectOption("title")
   await page.locator("#filter-tag").fill("")
-  await page.getByText("목록 필터 및 정렬", { exact: true }).click()
+  await filterToggle.click()
 
   await page.locator("#new-note").click()
   await page.locator("#title").fill("두 번째 격리 문서")
@@ -205,6 +211,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   await page.locator("#markdown").fill("## 두 번째 문서\n\n일괄 이동 시 보존되는 본문입니다.")
   await page.locator("#commit").click()
   const secondEntry = page.locator("#notes button").filter({ hasText: "두 번째 격리 문서" })
+  await page.locator("#show-library").click()
   await secondEntry.waitFor()
   const secondPath = await secondEntry.getAttribute("data-path")
   const secondBefore = await note(secondPath)
@@ -249,6 +256,11 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
         panel: getComputedStyle(document.querySelector(".dashboard")).backgroundColor,
       }))
       assert.ok(metrics.document <= metrics.width, JSON.stringify(metrics))
+      const first = await page.locator("#notes button").first().boundingBox()
+      assert.ok(
+        first && first.y >= 0 && first.y + first.height <= height,
+        "First title must be visible on arrival",
+      )
       colors.push(metrics.background + metrics.panel)
       if (evidence)
         await page.screenshot({
@@ -266,6 +278,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   assert.equal(await page.locator("#document-series-order").inputValue(), "0")
   assert.equal(await page.locator("#document-references").inputValue(), references.join("\n"))
   await page.locator("#metadata-panel > summary").click()
+  await page.locator("#show-library").click()
   await page.locator("#structure-panel > summary").press("Enter")
   await page.locator("#structure-item").focus()
   assert.ok(
@@ -273,6 +286,7 @@ export async function verifyStructure(page, { file, target, evidence, countRefUp
   )
   if (evidence) await page.screenshot({ path: path.join(evidence, "admin-structure-mobile.png") })
   await page.locator("#structure-panel > summary").press("Enter")
+  await page.locator("#show-writing").click()
   await page.locator("#markdown").focus()
   const writer = await page.locator("#markdown").boundingBox()
   assert.ok(

@@ -11,7 +11,7 @@
 | MVP-WEB-06 / W03-A  | USER_CONFIRMED               | 사용자가 Preview 관리자 로그인을 확인했다.                                                                                                         |
 | MVP-WEB-07 / W03-B  | USER_CONFIRMED / PASS (Git)  | 실제 관리자가 글 작성·JPG 첨부·GitHub 저장 성공을 확인했다. 단일 커밋에서 두 파일을 대조했다. 편집기 내 미리보기 육안 확인은 USER_ACTION_REQUIRED. |
 | W03-C               | PASS (복구 커밋의 자동 배포) | 첫 실발행은 FAIL이었다. 아래에 원인, 복구 커밋 및 원격 증거를 기록했다.                                                                            |
-| W03-D               | USER_ACTION_REQUIRED         | 실제 관리자가 같은 글을 다시 열어 수정·재발행한 뒤 발행 SHA와 공개 본문을 대조한다.                                                                |
+| W03-D               | USER_CONFIRMED / PASS        | 실제 관리자가 기존 글을 수정·재발행했다. 사용자 커밋과 Preview SHA, 공개 글 및 JPG를 대조했다.                                                     |
 | W03-E               | USER_ACTION_REQUIRED         | 실제 세션 로그아웃 및 세션 종료 확인. 비인증 요청은 별도 자동 검사.                                                                                |
 | MVP-WEB-08 / W08    | READY_FOR_REVIEW (개발 후보) | G8 운영 전환은 USER_ACTION_REQUIRED. 실제 관리자 검증, 운영 승인 및 보호 규칙 적용이 필요하다.                                                     |
 | W02-A               | PASS (정적 대조)             | [기준 감사](docs/verification/W02-AUDIT.md)                                                                                                        |
@@ -110,3 +110,13 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 - **USER_ACTION_REQUIRED** 실제 관리자 세션에서 기존 테스트 글의 편집기 미리보기, 수정·재발행된 두 번째 사용자 SHA, 로그아웃을 확인한다. 개발자 복구 배포의 SHA는 실제 관리자 재발행의 증거와 구분한다. 운영 `v4` 조회값은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.
 
 이 원장 갱신 뒤 개발 브랜치의 최신 배포와 버전 표식은 [Preview workflow](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)와 [공개 SHA](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)에서 확인할 수 있다.
+
+### W03 실계정 재발행 및 W05 관리자 게시글 목록
+
+실제 관리자가 기존 글을 수정하고 미리보기 발행 성공을 확인했다. 사용자 커밋 `4c647a9b4c048c3ce6a15b8a98f6bc7524029a0d`의 검사·배포·원격 Chromium 작업이 모두 성공했다. 해당 배포의 버전 표식, 수정 본문 및 JPG 전체 SHA-256을 대조했다. [사용자 커밋](https://github.com/pachylab/blog/commit/4c647a9b4c048c3ce6a15b8a98f6bc7524029a0d) · [Actions](https://github.com/pachylab/blog/actions/runs/46750412875)
+
+같은 커밋의 실제 문서 19개로 격리 Chromium에서 관리자 목록을 비교했다. 1440×900에서 첫 제목의 위치는 1,199px에서 292px로, 390×844에서는 1,118px에서 326px로 올라왔다. 첫 화면에서 제목 전체가 보이는 글은 각각 0개에서 8개, 0개에서 7개가 됐다. 첫 수정의 스크린샷을 검토한 뒤 중복 분류명, 작은 선택 영역, 모바일에서 스크롤 중 목록으로 돌아가기 어려운 점을 다시 수정했다.
+
+- 기존 글·첨부의 Git 트리는 사용자 커밋의 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`와 같다.
+- **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0.
+- **PASS** 격리 Chromium에서 `tools/web/verification/cms.mjs`와 체험 화면의 `verifyDemo`가 통과했다. 다섯 너비와 두 테마, 검색·필터·정렬, 키보드 글 열기, 모바일 화면 전환 중 미저장 본문과 검색어 보존을 확인했다. 배포한 커밋의 스크린샷은 해당 실행의 `pachylab-remote-browser` 아티팩트에 보관한다. [Preview 검증 실행](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
