@@ -18,12 +18,12 @@ const config: QuartzConfig = {
     ignorePatterns: ["private", "templates", ".obsidian", "meta/**", "_drafts/**", "**/_drafts/**"],
     defaultDateType: "modified",
     theme: {
-      fontOrigin: "googleFonts",
+      fontOrigin: "local",
       cdnCaching: true,
       typography: {
-        header: "Inter",
-        body: "Inter",
-        code: "IBM Plex Mono",
+        header: "system-ui",
+        body: "system-ui",
+        code: "monospace",
       },
       colors: {
         lightMode: {

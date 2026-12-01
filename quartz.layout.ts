@@ -32,10 +32,13 @@ export const sharedPageComponents: SharedLayout = {
   afterBody: [
     Component.ConditionalRender({
       component: Component.RecentNotes({
-        title: "최근 기록",
+        title: "글과 노트",
         limit: 10,
         filter: (f) =>
-          f.slug !== "index" && !f.slug?.endsWith("/index") && f.frontmatter?.draft !== true,
+          Boolean(f.slug) &&
+          !["index", "journal/index", "wiki/index"].includes(f.slug!) &&
+          f.frontmatter?.listing !== true &&
+          f.frontmatter?.draft !== true,
       }),
       condition: (page) => page.fileData.slug === "index",
     }),

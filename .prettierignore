@@ -1,3 +1,7 @@
 public
 node_modules
 .quartz-cache
+
+# Preserve prior W00 evidence bytes.
+docs/baseline.md
+docs/baseline/

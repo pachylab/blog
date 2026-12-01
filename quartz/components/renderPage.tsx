@@ -41,7 +41,11 @@ export function pageResources(
       {
         content: joinSegments(baseDir, "index.css"),
       },
-      ...staticResources.css,
+      ...staticResources.css.map((resource) =>
+        resource.content.startsWith("static/katex/")
+          ? { ...resource, content: joinSegments(baseDir, resource.content) }
+          : resource,
+      ),
     ],
     js: [
       {
@@ -55,7 +59,11 @@ export function pageResources(
         spaPreserve: true,
         script: contentIndexScript,
       },
-      ...staticResources.js,
+      ...staticResources.js.map((resource) =>
+        resource.contentType === "external" && resource.src.startsWith("static/katex/")
+          ? { ...resource, src: joinSegments(baseDir, resource.src) }
+          : resource,
+      ),
     ],
     additionalHead: staticResources.additionalHead,
   }
