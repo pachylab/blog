@@ -44,7 +44,7 @@
 1. 작업자가 승인된 초기 PR의 변경과 검사를 확인하고 병합 후 Pages를 검증한다. [홈](https://pachylab.github.io/blog/), [Wiki](https://pachylab.github.io/blog/wiki/), [About](https://pachylab.github.io/blog/about), [Physical AI](https://pachylab.github.io/blog/physical-ai/), 사이트맵 및 버전 표식의 SHA를 확인한다.
 2. 작업자가 기존 Vercel 프로젝트에서 **병합된 `v4` SHA**로 Production CMS를 별도 배포한다. Vercel [프로젝트 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings)에서 기본 시스템 환경 변수가 노출되어야 한다. 앱은 `VERCEL_ENV=production`과 `VERCEL_GIT_COMMIT_REF=v4`를 확인한다. CMS 호스트는 운영 API와 편집 자원만 제공하고, 공개 블로그는 Pages 주소로 연결한다.
 3. 실제 관리자로 로그인하고, 실제 콘텐츠 1건에 대해 작성·이미지 첨부·검토 요청을 확인한다. 그 PR의 검사 이후 병합을 승인하고 Pages에서 게시글·이미지·SHA를 확인한다. 같은 글을 수정해 이 흐름을 한 번 더 검증한다. 로그아웃 후 쓰기 요청이 거부되는지 확인한다.
-4. 미리보기까지 자동 발행하려면 [Vercel Git 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings/git)에서 `pachylab/blog` 연결을 승인한다. 저장소의 Vercel 설정은 Git 자동 배포를 `codex/mvp`에만 허용하고 Vercel 빌드 내부에서 검사와 테스트를 실행한다. 기존 Deploy Hook 값이 있다면 해당 트리거는 정리한다. 저장소에 별도 Vercel 토큰이나 Hook 비밀은 필요하지 않다. 연결이 비어 있는 동안 수동 미리보기 배포와 CMS 자동 발행의 상태를 따로 판단한다.
+4. 미리보기까지 자동 발행하려면 [Vercel Git 설정](https://vercel.com/pachylab/pachylab-blog-preview/settings/git)에서 `pachylab/blog` 연결을 승인한다. 저장소의 Vercel 설정은 Git 자동 배포를 `codex/mvp`에만 허용하고 Vercel 빌드 내부에서 타입·포맷 검사와 테스트를 실행한다. 빌드 중 Vercel이 변환하는 `vercel.json`의 저장소 원본 포맷은 GitHub Actions에서 검사한다. 기존 Deploy Hook 값이 있다면 해당 트리거는 정리한다. 저장소에 별도 Vercel 토큰이나 Hook 비밀은 필요하지 않다. 연결이 비어 있는 동안 수동 미리보기 배포와 CMS 자동 발행의 상태를 따로 판단한다.
 
 기본 관리자 GitHub 사용자 ID는 `262262308`이며, 기본 주소와 브랜치에는 추가 변수가 필요 없다. 나중에 미리보기 관리자 쓰기가 필요하면 [미리보기 관리자 주소](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)를 callback으로 사용하는 별도 App과 세션 키를 Vercel Preview에 등록한다. 추가 관리자가 필요한 경우에만 `PACHYLAB_ADMIN_IDS`를 설정한다.
 

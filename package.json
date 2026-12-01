@@ -20,7 +20,7 @@
     "profile": "0x -D prof ./quartz/bootstrap-cli.mjs build --concurrency=1",
     "editor": "node tools/editor/server.mjs",
     "web:build": "node tools/web/build.mjs",
-    "web:deploy": "npm run check && npm test && npm run web:build",
+    "web:deploy": "npm run check -- '!vercel.json' && npm test && npm run web:build",
     "web:pages": "node tools/web/build.mjs --pages"
   },
   "engines": {
