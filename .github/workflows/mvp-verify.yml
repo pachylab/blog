@@ -21,10 +21,35 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-      - run: npm run quartz -- build
+      - run: npm run web:build
       - uses: actions/upload-artifact@v4
         with:
           name: pachylab-mvp-preview
           path: public
           retention-days: 7
           if-no-files-found: error
+      - name: Request Vercel preview when a project hook is configured
+        run: node tools/web/trigger-preview.mjs
+        env:
+          PACHYLAB_PREVIEW_DEPLOY_HOOK: ${{ secrets.PACHYLAB_PREVIEW_DEPLOY_HOOK }}
+
+  remote-browser:
+    needs: verify
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - run: npm ci --prefix tools/web/verification --no-audit --no-fund
+      - run: tools/web/verification/node_modules/.bin/playwright install --with-deps chromium
+      - run: node tools/web/verification/check.mjs https://pachylab-blog-preview.vercel.app "$GITHUB_SHA" browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pachylab-remote-browser
+          path: browser-evidence
+          retention-days: 7

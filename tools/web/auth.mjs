@@ -1,0 +1,208 @@
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto"
+import { CmsError, github, repository, repositoryId } from "./content.mjs"
+
+const loginEndpoint = "https://github.com/login/oauth/"
+export const sessionCookie = "__Host-pachylab_session"
+export const oauthCookie = "__Host-pachylab_oauth"
+const sessionSeconds = 3600
+const authorizationSeconds = 600
+
+export function readConfig(env) {
+  const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID
+  const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET
+  const secret = env.PACHYLAB_CMS_SESSION_KEY
+  const text = env.PACHYLAB_WEB_ORIGIN ?? "https://pachylab-blog-preview.vercel.app"
+  if (!clientId || !clientSecret || !secret || !text) return null
+  try {
+    const url = new URL(text)
+    const key = Buffer.from(secret, "base64url")
+    const adminIds = (env.PACHYLAB_ADMIN_IDS ?? "262262308").split(",").map((id) => id.trim())
+    if (
+      url.protocol !== "https:" ||
+      url.origin !== text ||
+      key.length !== 32 ||
+      key.toString("base64url") !== secret ||
+      !adminIds.every((id) => /^[1-9][0-9]*$/.test(id))
+    )
+      return null
+    return { clientId, clientSecret, key, origin: text, adminIds: new Set(adminIds) }
+  } catch {
+    return null
+  }
+}
+
+export function cookie(name, value, age) {
+  return name + "=" + value + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + age
+}
+
+function tokenFrom(req, name) {
+  const prefix = name + "="
+  return (req.headers.cookie ?? "")
+    .split(/;\s*/)
+    .find((entry) => entry.startsWith(prefix))
+    ?.slice(prefix.length)
+}
+
+function seal(key, name, data) {
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", key, nonce)
+  cipher.setAAD(Buffer.from(name))
+  const bytes = Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()])
+  return Buffer.concat([nonce, cipher.getAuthTag(), bytes]).toString("base64url")
+}
+
+function unseal(req, config, name, now) {
+  const value = tokenFrom(req, name)
+  if (!value || value.length > 3800) return null
+  try {
+    const bytes = Buffer.from(value, "base64url")
+    const decipher = createDecipheriv("aes-256-gcm", config.key, bytes.subarray(0, 12))
+    decipher.setAAD(Buffer.from(name))
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    const data = JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]))
+    return data && Number.isFinite(data.until) && data.until > now ? data : null
+  } catch {
+    return null
+  }
+}
+
+function equals(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
+}
+
+function callbackUrl(config) {
+  return config.origin + "/api/admin"
+}
+
+export function oauthStart(config, now) {
+  const state = randomBytes(24).toString("base64url")
+  const verifier = randomBytes(32).toString("base64url")
+  const value = seal(config.key, oauthCookie, {
+    state,
+    verifier,
+    until: now + authorizationSeconds * 1000,
+  })
+  const query = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: callbackUrl(config),
+    state,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+  })
+  return {
+    redirect: loginEndpoint + "authorize?" + query,
+    cookie: cookie(oauthCookie, value, authorizationSeconds),
+  }
+}
+
+async function assertRepositoryAccess(api) {
+  const repo = await api("/repositories/" + repositoryId)
+  if (repo.id !== repositoryId || repo.full_name !== repository || !repo.permissions?.push) {
+    throw new CmsError(403, "관리자에게 이 저장소의 편집 권한이 필요합니다.")
+  }
+  const { installations } = await api("/user/installations?per_page=100")
+  const own = installations?.find(
+    (installation) =>
+      installation.account?.id === repo.owner.id &&
+      installation.repository_selection === "selected" &&
+      installation.permissions?.contents === "write" &&
+      installation.permissions?.actions === "read",
+  )
+  if (!own) throw new CmsError(403, "이 저장소로 제한된 GitHub App 설치를 확인하세요.")
+  const scoped = await api("/user/installations/" + Number(own.id) + "/repositories?per_page=2")
+  if (
+    scoped.total_count !== 1 ||
+    !scoped.repositories?.some((entry) => entry.id === repositoryId)
+  ) {
+    throw new CmsError(403, "GitHub App에 pachylab/blog 저장소 하나를 선택하세요.")
+  }
+}
+
+export async function oauthCallback(req, url, config, now, request) {
+  const prior = unseal(req, config, oauthCookie, now)
+  const code = url.searchParams.get("code")
+  if (!prior || !code || !equals(prior.state, url.searchParams.get("state"))) {
+    throw new CmsError(403, "GitHub 로그인 요청을 다시 시작하세요.")
+  }
+  const fields = new URLSearchParams({
+    client_id: config.clientId,
+    client_secret: config.clientSecret,
+    code,
+    code_verifier: prior.verifier,
+    redirect_uri: callbackUrl(config),
+    repository_id: String(repositoryId),
+  })
+  const response = await request(loginEndpoint + "access_token", {
+    method: "POST",
+    body: fields,
+    headers: { Accept: "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(12_000),
+  })
+  if (!response.ok) throw new CmsError(401, "GitHub 인증을 완료할 수 없습니다.")
+  const result = await response.json()
+  if (
+    !/^ghu_[a-zA-Z0-9_]+$/.test(result.access_token ?? "") ||
+    !Number.isInteger(result.expires_in) ||
+    result.expires_in <= 0 ||
+    result.scope
+  ) {
+    throw new CmsError(401, "만료되는 GitHub App 사용자 토큰이 필요합니다.")
+  }
+  const api = github(result.access_token, request)
+  const user = await api("/user")
+  if (!config.adminIds.has(String(user.id)))
+    throw new CmsError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.")
+  await assertRepositoryAccess(api)
+  const age = Math.min(sessionSeconds, result.expires_in)
+  const value = seal(config.key, sessionCookie, {
+    id: user.id,
+    login: String(user.login).slice(0, 80),
+    token: result.access_token,
+    until: now + age * 1000,
+  })
+  return cookie(sessionCookie, value, age)
+}
+
+export function authorizedSession(req, config, now) {
+  const session = unseal(req, config, sessionCookie, now)
+  return session && config.adminIds.has(String(session.id)) ? session : null
+}
+
+export async function verifyWriter(api, session) {
+  const user = await api("/user")
+  if (user.id !== session.id) throw new CmsError(403, "관리자 계정을 다시 확인하세요.")
+  await assertRepositoryAccess(api)
+}
+
+export async function revoke(session, config, request) {
+  if (!session) return
+  try {
+    await request(
+      "https://api.github.com/applications/" + encodeURIComponent(config.clientId) + "/token",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization:
+            "Basic " + Buffer.from(config.clientId + ":" + config.clientSecret).toString("base64"),
+          Accept: "application/vnd.github+json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ access_token: session.token }),
+        redirect: "error",
+        signal: AbortSignal.timeout(5_000),
+      },
+    )
+  } catch {
+    // Local logout still clears the session cookie when GitHub is unavailable.
+  }
+}

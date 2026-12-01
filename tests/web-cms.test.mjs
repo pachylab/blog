@@ -1,0 +1,268 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { test } from "node:test"
+import { createAdmin } from "../api/admin.js"
+import { attachment, publication, publish, repositoryId } from "../tools/web/content.mjs"
+
+const origin = "https://pachylab-blog-preview.vercel.app"
+const SHA_A = "a".repeat(40)
+const SHA_B = "b".repeat(40)
+const SHA_C = "c".repeat(40)
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBZsAAAAASUVORK5CYII="
+const root = "/repos/pachylab/blog"
+const user = { id: 262262308, login: "pachylab" }
+const env = {
+  PACHYLAB_WEB_ORIGIN: origin,
+  PACHYLAB_GITHUB_APP_CLIENT_ID: "test-client-id",
+  PACHYLAB_GITHUB_APP_CLIENT_SECRET: "test-client-secret",
+  PACHYLAB_CMS_SESSION_KEY: Buffer.alloc(32, 17).toString("base64url"),
+}
+const response = (body, status = 200) => Response.json(body, { status })
+
+async function call(handler, path, options = {}) {
+  const headers = {
+    host: new URL(origin).host,
+    origin: options.origin ?? origin,
+    "content-type": "application/json",
+    ...(options.cookie ? { cookie: options.cookie } : {}),
+  }
+  const outgoing = new Map()
+  let result
+  await handler(
+    { url: path, method: options.method ?? "GET", headers, body: options.body },
+    {
+      setHeader(name, value) {
+        outgoing.set(name.toLowerCase(), value)
+      },
+      writeHead(status, values) {
+        result = { status, headers: outgoing }
+        for (const [name, value] of Object.entries(values ?? {}))
+          outgoing.set(name.toLowerCase(), value)
+      },
+      end(body) {
+        if (body) result.body = JSON.parse(body)
+      },
+    },
+  )
+  return result
+}
+
+function mockAuth(account, hooks = {}) {
+  return async (url, options) => {
+    if (url === "https://github.com/login/oauth/access_token") {
+      assert.equal(options.body.get("repository_id"), String(repositoryId))
+      assert.ok(options.body.get("code_verifier"))
+      return response({ access_token: "ghu_testOnly", expires_in: 28800, scope: "" })
+    }
+    const path = new URL(url).pathname
+    if (path === "/user") return response(account)
+    if (path === "/repositories/" + repositoryId) {
+      return response({
+        id: repositoryId,
+        full_name: "pachylab/blog",
+        owner: user,
+        permissions: { push: true },
+      })
+    }
+    if (path === "/user/installations") {
+      return response({
+        installations: [
+          {
+            id: 11,
+            account: user,
+            repository_selection: "selected",
+            permissions: { contents: "write", actions: "read" },
+          },
+        ],
+      })
+    }
+    if (path === "/user/installations/11/repositories") {
+      return response({ total_count: hooks.totalRepos ?? 1, repositories: [{ id: repositoryId }] })
+    }
+    if (path === "/applications/test-client-id/token" && options.method === "DELETE") {
+      assert.equal(JSON.parse(options.body).access_token, "ghu_testOnly")
+      return new Response(null, { status: 204 })
+    }
+    throw new Error("Unexpected request " + path)
+  }
+}
+
+async function begin(handler) {
+  const start = await call(handler, "/api/admin?action=login")
+  assert.equal(start.status, 303)
+  assert.match(start.headers.get("set-cookie"), /HttpOnly; Secure; SameSite=Lax/)
+  const location = new URL(start.headers.get("location"))
+  assert.equal(location.origin, "https://github.com")
+  assert.equal(location.searchParams.get("code_challenge_method"), "S256")
+  assert.equal(location.searchParams.get("redirect_uri"), origin + "/api/admin")
+  return {
+    state: location.searchParams.get("state"),
+    cookie: start.headers.get("set-cookie").split(";")[0],
+  }
+}
+
+test("unconfigured CMS cannot issue sessions or publish", async () => {
+  const handler = createAdmin({
+    env: {},
+    request: () => assert.fail("No outbound request expected"),
+  })
+  const status = await call(handler, "/api/admin?action=session")
+  assert.deepEqual(status.body, { enabled: false, authorized: false })
+  assert.equal(
+    (await call(handler, "/api/admin?action=publish", { method: "POST", body: {} })).status,
+    503,
+  )
+})
+
+test("CMS checks OAuth state, account, repo scope, cookie expiry and write origin", async () => {
+  let now = 1_790_000_000_000
+  const handler = createAdmin({ env, now: () => now, request: mockAuth(user) })
+  const flow = await begin(handler)
+  const invalid = await call(handler, "/api/admin?code=example&state=wrong", {
+    cookie: flow.cookie,
+  })
+  assert.equal(invalid.headers.get("location"), "/admin/?error=access")
+  const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
+    cookie: flow.cookie,
+  })
+  assert.equal(callback.headers.get("location"), "/admin/")
+  const [cleared, issued] = callback.headers.get("set-cookie")
+  assert.match(cleared, /Max-Age=0/)
+  assert.match(issued, /HttpOnly; Secure; SameSite=Lax/)
+  assert.ok(!issued.includes("ghu_testOnly"))
+  const cookie = issued.split(";")[0]
+  const status = await call(handler, "/api/admin?action=session", { cookie })
+  assert.deepEqual(status.body, { enabled: true, authorized: true, login: "pachylab" })
+  assert.equal(
+    (
+      await call(handler, "/api/admin?action=publish", {
+        method: "POST",
+        cookie,
+        origin: "https://invalid.example",
+        body: {},
+      })
+    ).status,
+    403,
+  )
+  assert.equal(
+    (await call(handler, "/api/admin?action=publish", { method: "POST", body: {} })).status,
+    401,
+  )
+  const logout = await call(handler, "/api/admin?action=logout", {
+    method: "POST",
+    cookie,
+    body: {},
+  })
+  assert.equal(logout.status, 200)
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/)
+  now += 3_601_000
+  assert.equal(
+    (await call(handler, "/api/admin?action=session", { cookie })).body.authorized,
+    false,
+  )
+})
+
+test("CMS denies another account and a multi-repository installation", async () => {
+  for (const request of [mockAuth({ id: 82, login: "other" }), mockAuth(user, { totalRepos: 2 })]) {
+    const handler = createAdmin({ env, request })
+    const flow = await begin(handler)
+    const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
+      cookie: flow.cookie,
+    })
+    assert.equal(callback.headers.get("location"), "/admin/?error=access")
+    assert.equal(typeof callback.headers.get("set-cookie"), "string")
+  }
+})
+
+test("publish uses one Git commit for Markdown and referenced attachments and refuses stale edits", async () => {
+  const file = "content/wiki/security/pwn/index.md"
+  const note = {
+    path: file,
+    revision: SHA_B,
+    title: "Edited note",
+    tags: ["robotics"],
+    markdown: "## Test\n\n$E=mc^2$\n",
+    images: [png],
+  }
+  const asset = attachment({ path: file, bytes: png })
+  note.markdown += "\n![](" + asset.relative + ")\n"
+  let writes = 0
+  const fake = async (path, method = "GET", data) => {
+    if (method !== "GET") writes++
+    if (path === root + "/git/ref/heads/codex/mvp") return { object: { sha: SHA_A } }
+    if (path === root + "/git/commits/" + SHA_A) return { tree: { sha: SHA_C } }
+    if (path === root + "/git/trees/" + SHA_C + "?recursive=1") {
+      return {
+        tree: [{ path: file, type: "blob", mode: "100644", sha: SHA_B, size: 104 }],
+        truncated: false,
+      }
+    }
+    if (path === root + "/git/blobs/" + SHA_B)
+      return {
+        encoding: "base64",
+        content: Buffer.from(
+          "---\ntitle: Old\nlisting: true\ncreated: 2026-01-01\n---\n\nOld body\n",
+        ).toString("base64"),
+      }
+    if (path === root + "/git/blobs" && method === "POST") {
+      const raw = Buffer.from(data.content, "base64")
+      if (data.content !== png) {
+        assert.match(raw.toString(), /listing: true/)
+        assert.match(raw.toString(), /title: Edited note/)
+        assert.match(raw.toString(), /E=mc\^2/)
+      }
+      return { sha: createHash("sha1").update(raw).digest("hex") }
+    }
+    if (path === root + "/git/trees" && method === "POST") {
+      assert.equal(data.base_tree, SHA_C)
+      assert.deepEqual(
+        data.tree.map((entry) => entry.path),
+        ["content/wiki/security/pwn/media/index/" + asset.relative.split("/").at(-1), file],
+      )
+      return { sha: "d".repeat(40) }
+    }
+    if (path === root + "/git/commits" && method === "POST") {
+      assert.deepEqual(data.parents, [SHA_A])
+      return { sha: "e".repeat(40) }
+    }
+    if (path === root + "/git/refs/heads/codex/mvp" && method === "PATCH") {
+      assert.equal(data.force, false)
+      return { object: { sha: data.sha } }
+    }
+    throw new Error("Unexpected request " + method + " " + path)
+  }
+  assert.equal((await publish(fake, note)).route, "/blog/wiki/security/pwn/")
+  assert.equal(writes, 5)
+  await assert.rejects(publish(fake, { ...note, revision: SHA_C }), { status: 409 })
+  await assert.rejects(publish(fake, { ...note, path: ".github/workflows/deploy.yaml" }), {
+    status: 400,
+  })
+  assert.equal(writes, 5)
+})
+
+test("publication waits for Actions, the exact deployed revision and actual HTML", async () => {
+  const path = "content/physical-ai/robot.md"
+  const github = async () => ({
+    workflow_runs: [
+      {
+        id: 123,
+        head_sha: SHA_A,
+        head_branch: "codex/mvp",
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+  })
+  const wrongVersion = async () => response({ revision: SHA_B })
+  assert.equal((await publication(github, SHA_A, path, origin, wrongVersion)).state, "deploying")
+  const live = async (url) =>
+    url.endsWith(".json")
+      ? response({ revision: SHA_A })
+      : new Response(null, { headers: { "content-type": "text/html" } })
+  assert.deepEqual(await publication(github, SHA_A, path, origin, live), {
+    actions: "https://github.com/pachylab/blog/actions/runs/123",
+    state: "published",
+    url: origin + "/blog/physical-ai/robot",
+  })
+})

@@ -1,0 +1,152 @@
+import {
+  CmsError,
+  attachment,
+  github,
+  listNotes,
+  maxInput,
+  openNote,
+  preview,
+  publication,
+  publish,
+} from "../tools/web/content.mjs"
+import {
+  authorizedSession,
+  cookie,
+  oauthCallback,
+  oauthCookie,
+  oauthStart,
+  readConfig,
+  revoke,
+  sessionCookie,
+  verifyWriter,
+} from "../tools/web/auth.mjs"
+
+function respond(res, status, data) {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
+  res.end(JSON.stringify(data))
+}
+
+function redirect(res, location, cookies) {
+  res.writeHead(303, { Location: location, ...(cookies ? { "Set-Cookie": cookies } : {}) })
+  res.end()
+}
+
+async function json(req) {
+  if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
+    throw new CmsError(415, "JSON 요청만 사용할 수 있습니다.")
+  }
+  if (Number(req.headers["content-length"]) > maxInput)
+    throw new CmsError(413, "요청 용량을 초과했습니다.")
+  let value = req.body
+  if (value === undefined) {
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of req) {
+      bytes += chunk.length
+      if (bytes > maxInput) throw new CmsError(413, "요청 용량을 초과했습니다.")
+      chunks.push(chunk)
+    }
+    value = Buffer.concat(chunks).toString("utf8")
+  }
+  if (Buffer.isBuffer(value)) value = value.toString("utf8")
+  try {
+    if (typeof value === "string") value = JSON.parse(value)
+    if (!value || Array.isArray(value) || typeof value !== "object")
+      throw new Error("Expected object")
+  } catch {
+    throw new CmsError(400, "요청 내용을 읽을 수 없습니다.")
+  }
+  if (Buffer.byteLength(JSON.stringify(value)) > maxInput)
+    throw new CmsError(413, "요청 용량을 초과했습니다.")
+  return value
+}
+
+export function createAdmin({ env = process.env, request = fetch, now = Date.now } = {}) {
+  const config = readConfig(env)
+  return async function admin(req, res) {
+    res.setHeader("Cache-Control", "no-store")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Referrer-Policy", "no-referrer")
+    res.setHeader("X-Robots-Tag", "noindex, nofollow")
+    const url = new URL(req.url, config?.origin ?? "https://preview.invalid")
+    const action = url.searchParams.get("action")
+    const callback =
+      req.method === "GET" &&
+      !action &&
+      (url.searchParams.has("code") || url.searchParams.has("error"))
+    try {
+      if (config && req.headers.host !== new URL(config.origin).host) {
+        return respond(res, 403, { error: "설정된 관리자 주소에서 접속하세요." })
+      }
+      if (req.method === "POST" && config && req.headers.origin !== config.origin) {
+        return respond(res, 403, { error: "요청 출처를 확인할 수 없습니다." })
+      }
+      const session = config ? authorizedSession(req, config, now()) : null
+      if (req.method === "GET" && action === "session") {
+        return respond(res, 200, {
+          enabled: Boolean(config),
+          authorized: Boolean(session),
+          login: session?.login,
+        })
+      }
+      if (!config)
+        return respond(res, 503, { error: "온라인 관리자 인증 설정을 기다리고 있습니다." })
+      if (req.method === "GET" && action === "login") {
+        const flow = oauthStart(config, now())
+        return redirect(res, flow.redirect, flow.cookie)
+      }
+      if (callback) {
+        const login = await oauthCallback(req, url, config, now(), request)
+        return redirect(res, "/admin/", [cookie(oauthCookie, "", 0), login])
+      }
+      if (req.method === "POST" && action === "logout") {
+        await revoke(session, config, request)
+        res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
+        return respond(res, 200, { authorized: false })
+      }
+      if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
+      const api = github(session.token, request)
+      if (req.method === "GET" && action === "notes") return respond(res, 200, await listNotes(api))
+      if (req.method === "GET" && action === "note")
+        return respond(res, 200, await openNote(api, url.searchParams.get("path")))
+      if (req.method === "GET" && action === "status") {
+        return respond(
+          res,
+          200,
+          await publication(
+            api,
+            url.searchParams.get("sha"),
+            url.searchParams.get("path"),
+            config.origin,
+            request,
+          ),
+        )
+      }
+      if (req.method === "POST" && action === "attach")
+        return respond(res, 200, attachment(await json(req)))
+      if (req.method === "POST" && action === "preview")
+        return respond(res, 200, await preview(await json(req)))
+      if (req.method === "POST" && action === "publish") {
+        const input = await json(req)
+        await verifyWriter(api, session)
+        return respond(res, 200, await publish(api, input, now()))
+      }
+      return respond(res, 404, { error: "관리자 기능을 찾을 수 없습니다." })
+    } catch (error) {
+      if (callback) {
+        const reason = error.status === 403 ? "access" : "auth"
+        return redirect(res, "/admin/?error=" + reason, cookie(oauthCookie, "", 0))
+      }
+      const status = error instanceof CmsError ? error.status : 502
+      if (status === 401) res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
+      return respond(res, status, {
+        error:
+          error instanceof CmsError
+            ? error.message
+            : "요청을 완료하지 못했습니다. 잠시 후 다시 시도하세요.",
+      })
+    }
+  }
+}
+
+export default createAdmin()

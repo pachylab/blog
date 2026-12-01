@@ -3,7 +3,10 @@ import { cp, mkdir, writeFile } from "node:fs/promises"
 
 const configuredOrigin = process.env.PACHYLAB_WEB_ORIGIN
 const host =
-  process.env.VERCEL_BRANCH_URL ?? process.env.VERCEL_URL ?? "pachylab-blog-preview.vercel.app"
+  process.env.VERCEL_PROJECT_PRODUCTION_URL ??
+  process.env.VERCEL_BRANCH_URL ??
+  process.env.VERCEL_URL ??
+  "pachylab-blog-preview.vercel.app"
 const origin = new URL(configuredOrigin ?? "https://" + host)
 if (
   origin.protocol !== "https:" ||

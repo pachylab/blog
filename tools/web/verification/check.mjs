@@ -1,0 +1,164 @@
+import assert from "node:assert/strict"
+import { mkdir, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { chromium } from "playwright"
+
+const [origin, revision, evidence] = process.argv.slice(2)
+assert.equal(new URL(origin).origin, origin)
+assert.match(revision, /^[a-f0-9]{40}$/)
+await mkdir(evidence, { recursive: true })
+
+const marker = async () => {
+  const response = await fetch(origin + "/blog/build-version.json?verification=" + revision, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  })
+  return response.ok && (await response.json()).revision === revision
+}
+
+let matched = false
+for (let attempt = 0; attempt < 36; attempt++) {
+  matched = await marker().catch(() => false)
+  if (matched) break
+  await new Promise((resolve) => setTimeout(resolve, 5_000))
+}
+assert.ok(matched, "The hosted preview has not served this Git revision")
+
+const browser = await chromium.launch({ headless: true })
+const report = {
+  origin,
+  revision,
+  chromium: browser.version(),
+  checks: {},
+  failures: [],
+  pageErrors: [],
+  consoleErrors: [],
+}
+const observe = (page) => {
+  page.on("requestfailed", (request) =>
+    report.failures.push([request.resourceType(), request.url(), request.failure()?.errorText]),
+  )
+  page.on("pageerror", (error) => report.pageErrors.push(error.message))
+  page.on("console", (message) => {
+    if (message.type() === "error") report.consoleErrors.push(message.text())
+  })
+}
+const shot = (page, name) => page.screenshot({ path: path.join(evidence, name + ".png") })
+
+try {
+  const production = await fetch("https://pachylab.github.io/blog/", {
+    redirect: "follow",
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null)
+  report.checks.productionHttp = production?.status ?? null
+  if (production?.ok)
+    report.checks.productionPage = (await production.text()).includes("Pachylab Blog")
+  const desktop = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  observe(desktop)
+  const home = await desktop.goto(origin + "/blog/")
+  assert.equal(home?.status(), 200)
+  assert.match(await home.headerValue("x-robots-tag"), /noindex/i)
+  assert.equal(await desktop.title(), "Pachylab Blog")
+  await desktop.getByRole("heading", { name: "글과 노트" }).waitFor()
+  await desktop
+    .locator(".explorer-content")
+    .getByRole("link", { name: "Physical AI", exact: true })
+    .first()
+    .waitFor()
+  await shot(desktop, "blog-home")
+  await desktop.locator(".search-button").click()
+  await desktop.locator(".search-bar").fill("System Hacking")
+  await desktop.locator(".result-card").filter({ hasText: "System Hacking" }).first().click()
+  await desktop.getByRole("heading", { name: "System Hacking", exact: true }).waitFor()
+  await shot(desktop, "blog-detail")
+  for (const [route, title] of [
+    ["physical-ai/", "Physical AI"],
+    ["journal/", "Journal"],
+    ["wiki/", "Wiki"],
+  ]) {
+    assert.equal((await desktop.goto(origin + "/blog/" + route))?.status(), 200)
+    await desktop.getByRole("heading", { name: title, exact: true }).first().waitFor()
+  }
+  const sitemap = await desktop.request.get(origin + "/blog/sitemap.xml")
+  assert.ok(sitemap.ok())
+  const links = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    (match) => match[1],
+  )
+  assert.ok(links.length >= 18)
+  for (const link of links) {
+    assert.equal(new URL(link).origin, origin)
+    assert.equal((await desktop.request.get(link)).status(), 200, link)
+  }
+  const icon = await desktop.request.get(origin + "/blog/static/icon.png")
+  assert.equal(icon.status(), 200)
+  assert.match(icon.headers()["content-type"], /image\/png/)
+  const style = await desktop.request.get(origin + "/blog/static/katex/katex.min.css")
+  assert.match(await style.text(), /@font-face/)
+  assert.equal(
+    (
+      await desktop.request.get(origin + "/blog/static/katex/fonts/KaTeX_Main-Regular.woff2")
+    ).status(),
+    200,
+  )
+  report.checks.blog = {
+    home: true,
+    search: true,
+    categories: true,
+    liveSitemapRoutes: links.length,
+    noindex: true,
+    imageAsset: true,
+    katexCssAndFont: true,
+  }
+
+  const mobile = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  observe(mobile)
+  assert.equal((await mobile.goto(origin + "/blog/"))?.status(), 200)
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await mobile.locator(".mobile-explorer").click()
+  await mobile
+    .locator(".explorer-content")
+    .getByRole("link", { name: "About", exact: true })
+    .first()
+    .click()
+  await mobile.getByRole("heading", { name: "About", exact: true }).first().waitFor()
+  await shot(mobile, "blog-mobile")
+  report.checks.mobile = true
+
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  observe(admin)
+  const adminResponse = await admin.goto(origin + "/admin/")
+  assert.equal(adminResponse?.status(), 200)
+  assert.match(await adminResponse.headerValue("content-security-policy"), /frame-ancestors 'none'/)
+  await admin.getByRole("heading", { name: "관리자 로그인" }).waitFor()
+  const session = await admin.request.get(origin + "/api/admin?action=session")
+  assert.equal(session.status(), 200)
+  const info = await session.json()
+  assert.equal(info.authorized, false)
+  await admin.waitForFunction(
+    () => !document.querySelector("#notice")?.textContent.includes("확인하는 중"),
+  )
+  await shot(admin, "admin-login")
+  const denied = await admin.request.post(origin + "/api/admin?action=publish", {
+    headers: { Origin: origin },
+    data: {},
+  })
+  assert.equal(denied.status(), info.enabled ? 401 : 503)
+  report.checks.admin = { https: true, session: info, unauthenticatedWriteHttp: denied.status() }
+  assert.deepEqual(report.pageErrors, [])
+  assert.deepEqual(report.failures, [])
+  assert.deepEqual(report.consoleErrors, [])
+} catch (error) {
+  report.error = error.message
+  throw error
+} finally {
+  await browser.close()
+  await writeFile(
+    path.join(evidence, "remote-browser.json"),
+    JSON.stringify(report, null, 2) + "\n",
+  )
+  console.log(JSON.stringify(report))
+}
