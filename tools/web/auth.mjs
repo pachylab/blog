@@ -19,6 +19,10 @@ const exchangeReasons = new Map([
   ["bad_verification_code", "code"],
   ["invalid_grant", "code"],
   ["unverified_user_email", "email"],
+  ["invalid_client", "credentials"],
+  ["invalid_code_verifier", "code"],
+  ["repository_not_found", "repository"],
+  ["app_not_installed", "installation"],
 ])
 
 export class OAuthError extends CmsError {
@@ -155,9 +159,32 @@ async function assertRepositoryAccess(api, target) {
   }
 }
 
-function exchangeFailure(reason, status) {
+// The token endpoint can return extension error codes. Retain short protocol
+// identifiers for diagnosis, never provider prose or any value from the request.
+function providerIdentifier(value, fields) {
+  if (
+    typeof value !== "string" ||
+    value.length > 64 ||
+    !/^(?:[a-z]{2,20}_){1,6}[a-z]{2,20}$/.test(value) ||
+    /^(?:gh[a-z]|github_pat|vcp|vct|vca)_/.test(value) ||
+    [...fields.values()].some((input) => input.includes(value) || value.includes(input))
+  )
+    return null
+  return value
+}
+
+function exchangeFailure(reason, status, provider, requestId, topics) {
   const http = Number.isInteger(status) ? "HTTP " + status : "no HTTP response"
-  console.warn("GitHub OAuth exchange failed (" + reason + ", " + http + ").")
+  const context = [
+    provider && "provider=" + provider,
+    /^[0-9A-F]{1,16}(?::[0-9A-F]{1,16}){2,6}$/i.test(requestId ?? "") && "request=" + requestId,
+    topics?.length && "topics=" + topics.join(","),
+  ]
+    .filter(Boolean)
+    .join(" ")
+  console.warn(
+    "GitHub OAuth exchange failed (" + reason + ", " + http + ")." + (context ? " " + context : ""),
+  )
   return new OAuthError(401, "GitHub 인증 코드 교환에 실패했습니다.", reason)
 }
 
@@ -186,7 +213,34 @@ async function exchangeCode(fields, request) {
     throw exchangeFailure("upstream", response.status)
   }
   if (!response.ok || Object.hasOwn(result, "error")) {
-    throw exchangeFailure(exchangeReasons.get(result.error) ?? "exchange", response.status)
+    const provider = providerIdentifier(result.error, fields)
+    const reason = exchangeReasons.get(result.error) ?? "exchange"
+    const description =
+      typeof result.error_description === "string" ? result.error_description.toLowerCase() : ""
+    const topics =
+      reason === "exchange"
+        ? [
+            "repository",
+            "installation",
+            "permission",
+            "organization",
+            "saml",
+            "approval",
+            "suspended",
+            "verifier",
+            "pkce",
+            "rate limit",
+            "private",
+            "disabled",
+          ].filter((word) => description.includes(word))
+        : []
+    throw exchangeFailure(
+      reason,
+      response.status,
+      provider,
+      response.headers.get("x-github-request-id"),
+      topics,
+    )
   }
   if (typeof result.access_token !== "string" || !result.access_token) {
     throw exchangeFailure("upstream", response.status)

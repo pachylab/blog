@@ -238,6 +238,9 @@ test("OAuth exchange trims pasted app credentials and preserves repository scope
 
 test("OAuth exchange failures expose only fixed reasons and do not issue a session", async (t) => {
   const warning = t.mock.method(console, "warn", () => {})
+  const code = "private_returned_code"
+  const secret = "private_returned_secret"
+  const token = "ghu_synthetic_secret"
   const provider = (error, status) =>
     response({ error, error_description: "PRIVATE_DETAIL" }, status)
   const failures = [
@@ -247,45 +250,50 @@ test("OAuth exchange failures expose only fixed reasons and do not issue a sessi
     [provider("bad_verification_code", 200), "code"],
     [provider("invalid_grant", 400), "code"],
     [provider("unverified_user_email", 403), "email"],
+    [provider("repository_not_found", 200), "repository"],
+    [provider("app_not_installed", 403), "installation"],
+    [provider("some_new_condition", 200), "exchange", "some_new_condition"],
+    [provider(code, 400), "exchange"],
+    [provider(secret, 400), "exchange"],
+    [provider(token, 400), "exchange"],
+    [provider("PRIVATE prose\nwith details", 400), "exchange"],
     [provider("PRIVATE_PROVIDER_ERROR", 400), "exchange"],
     [new Response("PRIVATE_DETAIL", { status: 502 }), "upstream"],
     [new Response(null, { status: 429 }), "upstream"],
     [new Response("PRIVATE_DETAIL", { status: 200 }), "upstream"],
     [new Error("PRIVATE_NETWORK_DETAIL"), "upstream"],
   ]
-  for (const [upstream, reason] of failures) {
-    const destinations = []
+  for (const [upstream, reason, providerCode] of failures) {
+    const requests = []
     const handler = createAdmin({
-      env,
-      request: async (url) => {
-        destinations.push(url)
+      env: { ...env, PACHYLAB_GITHUB_APP_CLIENT_SECRET: secret },
+      request: async (url, options) => {
+        requests.push([url, options.body.get("repository_id")])
         if (upstream instanceof Error) throw upstream
         return upstream
       },
     })
     const flow = await begin(handler)
-    const callback = await call(handler, "/api/admin?code=PRIVATE_CODE&state=" + flow.state, {
+    const callback = await call(handler, "/api/admin?code=" + code + "&state=" + flow.state, {
       cookie: flow.cookie,
     })
-    assert.deepEqual(destinations, ["https://github.com/login/oauth/access_token"])
+    assert.deepEqual(requests, [
+      ["https://github.com/login/oauth/access_token", String(repositoryId)],
+    ])
     assert.equal(callback.status, 303)
     assert.equal(callback.headers.get("location"), "/api/admin?login_error=" + reason)
     assert.match(callback.headers.get("set-cookie"), /^__Host-pachylab_oauth=;.*Max-Age=0$/)
     assert.equal(callback.body, undefined)
     const logged = JSON.stringify(warning.mock.calls.at(-1)?.arguments)
     assert.ok(logged.includes(reason))
+    if (providerCode) assert.ok(logged.includes("provider=" + providerCode))
     assert.ok(
       logged.includes(
         upstream instanceof Response ? "HTTP " + upstream.status : "no HTTP response",
       ),
     )
-    for (const secret of [
-      "PRIVATE_",
-      env.PACHYLAB_GITHUB_APP_CLIENT_SECRET,
-      flow.state,
-      flow.cookie,
-    ]) {
-      assert.ok(!logged.includes(secret))
+    for (const sensitive of ["PRIVATE", code, secret, token, flow.state, flow.cookie]) {
+      assert.ok(!logged.includes(sensitive))
     }
   }
   assert.equal(warning.mock.callCount(), failures.length)
