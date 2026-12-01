@@ -258,31 +258,19 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         await displayPreview(anchor)
         anchor.click()
       }
-    } else if (e.key === "ArrowUp" || (e.shiftKey && e.key === "Tab")) {
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Tab") {
       e.preventDefault()
-      if (results.contains(document.activeElement)) {
-        // If an element in results-container already has focus, focus previous one
-        const currentResult = currentHover
-          ? currentHover
-          : (document.activeElement as HTMLInputElement | null)
-        const prevResult = currentResult?.previousElementSibling as HTMLInputElement | null
-        currentResult?.classList.remove("focus")
-        prevResult?.focus()
-        if (prevResult) currentHover = prevResult
-        await displayPreview(prevResult)
+      const cards = Array.from(results.querySelectorAll<HTMLAnchorElement>("a.result-card"))
+      const focusedIndex = cards.indexOf(document.activeElement as HTMLAnchorElement)
+      const backwards = e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)
+      const previousIndex = focusedIndex < 0 ? cards.length - 1 : focusedIndex - 1
+      const nextCard = cards[backwards ? previousIndex : focusedIndex + 1]
+      if (nextCard) {
+        nextCard.focus()
+        await displayPreview(nextCard)
+      } else {
+        searchBar.focus()
       }
-    } else if (e.key === "ArrowDown" || e.key === "Tab") {
-      e.preventDefault()
-      const focusedResult = results.contains(document.activeElement)
-        ? (document.activeElement as HTMLInputElement)
-        : null
-      const nextResult = focusedResult
-        ? (focusedResult.nextElementSibling as HTMLInputElement | null)
-        : (results.firstElementChild as HTMLInputElement | null)
-      currentHover?.classList.remove("focus")
-      nextResult?.focus()
-      if (nextResult) currentHover = nextResult
-      await displayPreview(nextResult)
     }
   }
 
