@@ -15,18 +15,39 @@
 | W03-E               | BLOCKED / NOT_RUN    | 실제 세션의 로그아웃은 미실행이다. 비인증 쓰기 401은 별도의 자동 검사 대상이다.                                                    |
 | MVP-WEB-08 / W08    | BLOCKED              | 운영 승인 및 보호 규칙·Production CMS 설정 필요                                                                                    |
 | W02-A               | PASS (정적 대조)     | [기준 감사](docs/verification/W02-AUDIT.md)                                                                                        |
-| W02-B               | READY_FOR_REVIEW     | 문서 책임 분리, 이전 원문 보존 및 호환 진입점                                                                                      |
-| W02-C               | READY_FOR_REVIEW     | [콘텐츠 분류](docs/specifications/CONTENT_TAXONOMY.md)                                                                             |
-| W02-D               | READY_FOR_REVIEW     | [스키마](docs/specifications/CONTENT_SCHEMA.md)                                                                                    |
-| W02-E               | READY_FOR_REVIEW     | [URL 이전 계획](docs/specifications/CONTENT_MIGRATION.md)                                                                          |
-| W02-F               | READY_FOR_REVIEW     | [로드맵](docs/planning/ROADMAP.md), 출시 기준과 원장 통합                                                                          |
-| G2                  | PARTIAL              | W02 문서 보정 및 통합 커밋 검증 진행 중                                                                                            |
+| W02-B               | PASS                 | 문서 책임과 호환 진입점을 정리했고 원문 스냅샷 12개를 대조했다.                                                                    |
+| W02-C               | PASS (명세)          | 현행 분류와 W04 목표를 구분했다. [콘텐츠 분류](docs/specifications/CONTENT_TAXONOMY.md)                                            |
+| W02-D               | PASS (명세)          | 두 편집기의 경로, 첨부, 메타데이터 규칙을 대조했다. [스키마](docs/specifications/CONTENT_SCHEMA.md)                                |
+| W02-E               | PASS (보존 및 명세)  | 기존 콘텐츠 18개와 두 빌드의 18개 URL을 확인했다. [URL 이전 계획](docs/specifications/CONTENT_MIGRATION.md)                        |
+| W02-F               | PASS                 | 단계별 게이트와 실계정 증거 기준을 정리했다. [로드맵](docs/planning/ROADMAP.md), [출시 기준](docs/planning/RELEASE_CRITERIA.md)    |
+| G2                  | PASS                 | 통합 커밋의 로컬 검사, 원격 3개 작업, 실제 Preview SHA 확인 완료                                                                   |
 | W04                 | BLOCKED / NOT_RUN    | G2와 W03 통과 후 공통 분류 레지스트리와 스키마를 구현한다.                                                                         |
 | W05~W07             | NOT_RUN              | W04 이후 디자인, 콘텐츠 기능, 품질 감사를 진행한다.                                                                                |
 
 ## G2 초기 검사
 
-원본 W02 커밋을 Node.js 22.16.0 및 npm 10.9.2에서 확인했다. `npm ci`는 종료 코드 0이었다. 첫 `npm run check`는 타입 검사 후 현행 Markdown 8개의 Prettier 오류로 종료 코드 1이었다. 해당 파일에 고정 Prettier를 적용했으며 통합 후보의 전체 결과는 아래에 기록한다.
+원본 W02 커밋을 Node.js 22.16.0 및 npm 10.9.2에서 확인했다. `npm ci`는 종료 코드 0이었다. 첫 `npm run check`는 타입 검사 후 현행 Markdown 8개의 Prettier 오류로 종료 코드 1이었다. 현행 문서에 고정 Prettier를 적용했고 아카이브 원문을 보존했다.
+
+## G2 통합 및 재검증
+
+후속 보정 커밋 `19327f11517755519e3a024f976c84dca48eb8e1`에서 W02-A~F를 검증했고, 로컬 검사에 통과한 이 커밋을 `git merge --ff-only`로 `codex/mvp`에 통합했다.
+
+| 검사                                                                             | 종료 코드 | 결과                                                                                                                |
+| -------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------- |
+| `npm ci`                                                                         | 0         | 고정 lockfile에서 537개 패키지 설치                                                                                 |
+| `npm run check`                                                                  | 0         | 타입·포맷 통과                                                                                                      |
+| `npm test`                                                                       | 0         | 96/96 통과                                                                                                          |
+| `npm run web:pages`, `npm run web:build`                                         | 각 0      | 두 빌드의 사이트맵 URL과 대응 HTML 18개 및 버전 표식을 확인했다. 기존 운영 경로 17개와 Physical AI 경로를 포함한다. |
+| `git ls-tree -r`, `git hash-object`, `sha256sum -c docs/baseline/content.sha256` | 각 0      | MVP 콘텐츠 18개와 v4 원본 콘텐츠 17개의 blob 일치. 동결 문서 12개, 기준 증거 8개 및 운영 파일 SHA-256 17개 일치     |
+| 현행 Markdown 링크 검사, `git diff --check`                                      | 각 0      | Markdown 35개의 상대 링크와 앵커 109개 유효. About의 기존 `maps/*` 링크 6개는 W04에서 대상을 확인한다.              |
+
+원격 `verify`, `deploy-preview`는 성공했다. Vercel CLI 계정 조회가 종료 코드 1로 끝났고 기존 Deployments API 대체 경로로 배포 `dpl_GZGd87qCy4SX9v1kcPiu6e4wRzX1`를 완료했다. 공개 버전 표식은 HTTP 200으로 위 통합 SHA를 제공했다. [Actions](https://github.com/pachylab/blog/actions/runs/46665244121) · [Preview 버전 표식](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/build-version.json)
+
+첫 원격 브라우저 작업에서 `playwright install --with-deps chromium`의 Ubuntu 미러 글꼴 다운로드가 시간 초과됐다. APT 종료 코드는 100, Actions 단계 종료 코드는 1이었다. 해당 시도에서 브라우저 검사는 미실행이었다. [실패 작업](https://github.com/pachylab/blog/actions/runs/46665244121/job/142706814174)
+
+실패한 작업을 같은 SHA에서 재실행했다. `verify`, `deploy-preview`, `remote-browser` 최종 결론은 성공이다. Chromium 145.0.7632.6에서 동일 SHA, 실제 Preview URL 18개, 모바일 화면 및 미인증 쓰기 HTTP 401을 확인했다. 요청 실패, 페이지 오류 및 콘솔 오류는 각 0건이었다. [성공한 브라우저 작업](https://github.com/pachylab/blog/actions/runs/46665244121/job/142710526620)
+
+통합 전후 `git ls-remote origin`으로 `v4`와 W02 원본 브랜치의 기준 SHA를 대조했다. `git diff --exit-code`로 콘텐츠 외에 Quartz·관리자 API·테스트·lockfile·워크플로가 W01 기준과 같은지 확인했다.
 
 ## 다음 검증
 
