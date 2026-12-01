@@ -96,6 +96,26 @@ try {
     const url = new URL(await link.getAttribute("href"), origin + "/blog/")
     assert.equal(url.pathname, "/blog/" + category.urlPath + "/")
   }
+  const flatHome = await desktop.evaluate(() => {
+    const intro = getComputedStyle(document.querySelector(".research-intro"))
+    const card = getComputedStyle(document.querySelector(".research-card"))
+    return {
+      introBackground: intro.backgroundColor,
+      introRadius: intro.borderRadius,
+      introTopBorder: intro.borderTopWidth,
+      cardBackground: card.backgroundColor,
+      cardRadius: card.borderRadius,
+      cardTopBorder: card.borderTopWidth,
+    }
+  })
+  assert.deepEqual(flatHome, {
+    introBackground: "rgba(0, 0, 0, 0)",
+    introRadius: "0px",
+    introTopBorder: "0px",
+    cardBackground: "rgba(0, 0, 0, 0)",
+    cardRadius: "0px",
+    cardTopBorder: "0px",
+  })
   await desktop.locator(".darkmode").click()
   assert.equal(await desktop.locator("html").getAttribute("saved-theme"), "dark")
   await desktop.locator(".darkmode").click()
@@ -190,6 +210,7 @@ try {
     imageAsset: true,
     katexCssAndFont: true,
     darkMode: true,
+    flatHomepage: true,
   }
 
   const mobile = await browser.newPage({
