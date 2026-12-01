@@ -1,7 +1,7 @@
 # 온라인 미리보기와 CMS
 
 - 공개 읽기 https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/
-- 관리자 화면 https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin/
+- 관리자 화면 https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin
 - 개발 브랜치 `codex/mvp`. 운영 `v4`와 GitHub Pages는 기존 방식대로 유지한다.
 
 미리보기는 별도 Vercel Hobby 프로젝트이고 검색엔진에는 `noindex`를 반환한다. Quartz는 미리보기 빌드에서만 별도 baseUrl을 사용한다. 서버 함수가 설치된 GitHub App으로 관리자 권한을 확인한다. 편집기는 기존 Markdown과 중첩 경로를 읽고, 발행 요청 때 본문과 참조된 첨부를 개발 브랜치의 한 커밋에 저장한다. 이 탭에 임시 저장한 글은 GitHub에 업로드하지 않는다. 사용 중인 공개 저장소에 비공개 초안을 올리지 않는다.

@@ -1,4 +1,4 @@
-<!doctype html>
+export const adminPage = `<!doctype html>
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
@@ -92,3 +92,4 @@
     </main>
   </body>
 </html>
+`

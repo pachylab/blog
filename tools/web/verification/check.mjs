@@ -130,7 +130,7 @@ try {
 
   const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   observe(admin)
-  const adminResponse = await admin.goto(origin + "/admin/")
+  const adminResponse = await admin.goto(origin + "/api/admin")
   assert.equal(adminResponse?.status(), 200)
   assert.match(await adminResponse.headerValue("content-security-policy"), /frame-ancestors 'none'/)
   await admin.getByRole("heading", { name: "관리자 로그인" }).waitFor()

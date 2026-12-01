@@ -1,3 +1,4 @@
+import { adminPage } from "../tools/web/admin-page.mjs"
 import {
   CmsError,
   attachment,
@@ -74,6 +75,16 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       req.method === "GET" &&
       !action &&
       (url.searchParams.has("code") || url.searchParams.has("error"))
+    if (req.method === "GET" && !callback && !action) {
+      res.setHeader("X-Frame-Options", "DENY")
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+      )
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+      res.end(adminPage)
+      return
+    }
     try {
       if (config && req.headers.host !== new URL(config.origin).host) {
         return respond(res, 403, { error: "설정된 관리자 주소에서 접속하세요." })
@@ -97,7 +108,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       }
       if (callback) {
         const login = await oauthCallback(req, url, config, now(), request)
-        return redirect(res, "/admin/", [cookie(oauthCookie, "", 0), login])
+        return redirect(res, "/api/admin", [cookie(oauthCookie, "", 0), login])
       }
       if (req.method === "POST" && action === "logout") {
         await revoke(session, config, request)
@@ -135,7 +146,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
     } catch (error) {
       if (callback) {
         const reason = error.status === 403 ? "access" : "auth"
-        return redirect(res, "/admin/?error=" + reason, cookie(oauthCookie, "", 0))
+        return redirect(res, "/api/admin?error=" + reason, cookie(oauthCookie, "", 0))
       }
       const status = error instanceof CmsError ? error.status : 502
       if (status === 401) res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))

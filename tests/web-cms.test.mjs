@@ -122,11 +122,11 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
   const invalid = await call(handler, "/api/admin?code=example&state=wrong", {
     cookie: flow.cookie,
   })
-  assert.equal(invalid.headers.get("location"), "/admin/?error=access")
+  assert.equal(invalid.headers.get("location"), "/api/admin?error=access")
   const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
     cookie: flow.cookie,
   })
-  assert.equal(callback.headers.get("location"), "/admin/")
+  assert.equal(callback.headers.get("location"), "/api/admin")
   const [cleared, issued] = callback.headers.get("set-cookie")
   assert.match(cleared, /Max-Age=0/)
   assert.match(issued, /HttpOnly; Secure; SameSite=Lax/)
@@ -170,7 +170,7 @@ test("CMS denies another account and a multi-repository installation", async () 
     const callback = await call(handler, "/api/admin?code=example&state=" + flow.state, {
       cookie: flow.cookie,
     })
-    assert.equal(callback.headers.get("location"), "/admin/?error=access")
+    assert.equal(callback.headers.get("location"), "/api/admin?error=access")
     assert.equal(typeof callback.headers.get("set-cookie"), "string")
   }
 })
