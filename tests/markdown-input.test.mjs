@@ -12,6 +12,10 @@ function textarea(source) {
     get value() {
       return this.text
     },
+    setRangeText(text, start, end) {
+      this.value = this.value.slice(0, start) + text + this.value.slice(end)
+      this.selectionStart = this.selectionEnd = start + text.length
+    },
     addEventListener(name, listener) {
       events.set(name, listener)
     },
@@ -31,6 +35,18 @@ function textarea(source) {
   }
   return { field, model, replace, paste }
 }
+
+test("template insertion preserves source separators and the surrounding Markdown", () => {
+  const { field, model } = textarea("A\r\nB\nC")
+  Object.assign(field, { selectionStart: 2, selectionEnd: 3 })
+  model.insert("제목\r\n본문\r끝")
+  assert.equal(model.read(), "A\r\n제목\r\n본문\r끝\nC")
+  model.reset("첫\r마침")
+  Object.assign(field, { selectionStart: 2, selectionEnd: 2 })
+  model.insert("\n시작")
+  assert.equal(model.read().replace(/\r\n?/g, "\n"), field.value)
+  assert.equal(field.value, "첫\n\n시작마침")
+})
 
 test("typing and deleting preserve mixed separators, blank lines and the author's final byte", () => {
   const { field, model, replace } = textarea("\r\nA\n\r한글\r\n마침")

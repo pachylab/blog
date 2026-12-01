@@ -86,5 +86,21 @@ export function markdownInput(field) {
     }
     paste = undefined
   })
-  return { reset, read }
+  function insert(text) {
+    read()
+    const start = field.selectionStart
+    const end = field.selectionEnd
+    // A lone CR beside an inserted LF must still display as two line breaks.
+    const join = (left, right) =>
+      left + (left.endsWith("\r") && right.startsWith("\n") ? "\n" : "") + right
+    const updated = join(
+      join(source.slice(0, sourceOffset(start)), text),
+      source.slice(sourceOffset(end)),
+    )
+    field.setRangeText(text.replace(/\r\n?/g, "\n"), start, end, "end")
+    source = updated
+    display = field.value
+    convention = source.match(/\r\n|\r|\n/)?.[0] ?? "\n"
+  }
+  return { reset, read, insert }
 }

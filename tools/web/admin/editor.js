@@ -1,4 +1,5 @@
 import { markdownInput } from "./markdown-input.js"
+import { templateManagement } from "./templates.js"
 import { structureManagement } from "./structure.js"
 
 const field = (id) => document.getElementById(id)
@@ -154,6 +155,7 @@ export function startEditor(api, { demo = false } = {}) {
   let publicationTimer
   const compactWorkspace = matchMedia("(max-width: 55rem)")
   const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
+  const templates = templateManagement(api, demo)
   const registryCategories = () => structure?.registry.categories ?? []
   const categoryById = (id) => registryCategories().find((item) => item.id === id)
   const categoryName = (id) => categoryById(id)?.name ?? id?.replaceAll("/", " / ") ?? "루트"
@@ -400,6 +402,7 @@ export function startEditor(api, { demo = false } = {}) {
 
   function loadStructure(record) {
     structure = record
+    templates.receive(record)
     const replaceOptions = (id, rows, placeholder) => {
       const select = field(id)
       const value = select.value
@@ -409,7 +412,10 @@ export function startEditor(api, { demo = false } = {}) {
       )
       if ([...select.options].some((option) => option.value === value)) select.value = value
     }
-    const typeOptions = record.documentTypes.map((id) => ({ id, name: id }))
+    const typeOptions = [...field("template-type").options].map(({ value, text }) => ({
+      id: value,
+      name: text,
+    }))
     replaceOptions("category", editableCategories())
     replaceOptions("document-destination", editableCategories())
     replaceOptions("bulk-destination", editableCategories())
@@ -854,7 +860,7 @@ export function startEditor(api, { demo = false } = {}) {
   frame.addEventListener("load", connectFrame)
   connectFrame()
   window.addEventListener("beforeunload", (event) => {
-    if (!dirty) return
+    if (!dirty && !templates.unsaved()) return
     if (pendingDraft) persistDraft()
     event.preventDefault()
     event.returnValue = true
@@ -886,10 +892,10 @@ export function startEditor(api, { demo = false } = {}) {
   field("note-order").addEventListener("change", renderNotes)
   field("filter-tag").addEventListener("input", renderNotes)
   field("insert-template").addEventListener("click", () => {
-    const template = structure?.researchTemplates[field("document-type").value]
+    const template = templates.get(field("document-type").value)
     if (!template) return say("먼저 문서 유형을 선택하세요.", true)
     if (!field("title").value) field("title").value = template.title
-    markdown.setRangeText(template.body, markdown.selectionStart, markdown.selectionEnd, "end")
+    body.insert(template.body)
     markChanged()
     markdown.focus()
   })
@@ -957,9 +963,10 @@ export function startEditor(api, { demo = false } = {}) {
   })
   field("logout").addEventListener("click", () =>
     run(async () => {
-      if (!canLeave()) return
+      if (!templates.canLeave() || !canLeave()) return
       await api("logout", { data: {} })
       dirty = false
+      templates.discard()
       location.replace("/api/admin")
     }),
   )

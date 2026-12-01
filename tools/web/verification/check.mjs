@@ -379,6 +379,7 @@ try {
     liveMarkdownTableCodeMathMermaid: true,
     localImagesByPickerDropPaste: true,
     draftRecovery: true,
+    tabLocalTemplateEditAndInsert: true,
     repositoryRequests: 0,
   }
   assert.deepEqual(report.pageErrors, [])

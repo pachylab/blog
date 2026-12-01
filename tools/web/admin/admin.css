@@ -407,6 +407,24 @@ fieldset {
 #toggle-library {
   font-size: 0.9rem;
 }
+#template-panel {
+  margin-bottom: 1rem;
+}
+#template-panel[open] {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.template-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.8rem;
+}
+#template-status:empty {
+  display: none;
+}
+#template-status[data-error="true"] {
+  color: var(--error);
+}
 .fields,
 .panes {
   display: grid;

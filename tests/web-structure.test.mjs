@@ -3,10 +3,12 @@ import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { fixtureRegistry } from "./helpers/content-registry.mjs"
 import { readContentMarkdown } from "../tools/content/frontmatter.mjs"
+import { maxTemplateFileBytes, templatePath } from "../tools/content/templates.mjs"
 import { registryPath } from "../tools/content/registry.mjs"
 import { attachment, listNotes, openNote, publish } from "../tools/web/content.mjs"
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
-import { gitRoot, previewTarget } from "../tools/web/targets.mjs"
+import { changeTemplate } from "../tools/web/online-templates.mjs"
+import { gitRoot, previewTarget, productionTarget, repositoryId } from "../tools/web/targets.mjs"
 
 const defaults = fixtureRegistry()
 
@@ -88,6 +90,166 @@ async function apply(git, action, params, ...additional) {
   assert.equal(git.writes.length, before)
   return action(git.api, { ...input, confirmation }, previewTarget, ...additional)
 }
+
+test("template edits persist to the fixed template file and leave existing articles and other templates intact", async () => {
+  const path = "content/physical-ai/existing.md"
+  const git = fakeGit(defaults, { [path]: "---\ntitle: 기존 문서\n---\n이전에 삽입한 텍스트\n" })
+  const existing = git.entries.get(path).sha
+  const basis = await getStructure(git.api, previewTarget)
+  assert.equal(basis.templateRevision, null)
+  const body = "## 가설\n\n\n전제 조건  \n다음 줄\n"
+  const input = { type: "experiment", title: "변경된 실험 양식", body, expectedRevision: null }
+  const updated = await changeTemplate(
+    git.api,
+    {
+      ...input,
+      path: "content/physical-ai/existing.md",
+      branch: "v4",
+      repository: "other/repo",
+    },
+    previewTarget,
+  )
+  assert.deepEqual(git.writes.find((call) => call.route === "/git/trees").data.tree, [
+    { path: templatePath, mode: "100644", type: "blob", sha: updated.templateRevision },
+  ])
+  assert.equal(git.entries.get(path).sha, existing)
+  const reopened = await getStructure(git.api, previewTarget)
+  assert.deepEqual(reopened.researchTemplates, {
+    ...basis.researchTemplates,
+    experiment: { title: input.title, body },
+  })
+  assert.equal(reopened.templateRevision, updated.templateRevision)
+  assert.equal(reopened.head, updated.sha)
+  const changedStructure = await apply(git, changeStructure, {
+    kind: "category",
+    id: "projects",
+    operation: "remove",
+  })
+  assert.deepEqual(changedStructure.researchTemplates, reopened.researchTemplates)
+  assert.equal(changedStructure.templateRevision, reopened.templateRevision)
+  const writes = git.writes.length
+  await assert.rejects(changeTemplate(git.api, input, previewTarget), { status: 409 })
+  await assert.rejects(
+    changeTemplate(git.api, { ...input, expectedRevision: undefined }, previewTarget),
+    { status: 400 },
+  )
+  await assert.rejects(
+    changeTemplate(
+      git.api,
+      {
+        ...input,
+        type: "other-type",
+        expectedRevision: reopened.templateRevision,
+      },
+      previewTarget,
+    ),
+  )
+  assert.equal(git.writes.length, writes)
+  const next = await changeTemplate(
+    git.api,
+    {
+      type: "concept",
+      title: "개념 카드",
+      body: "## 원리\n",
+      expectedRevision: reopened.templateRevision,
+    },
+    previewTarget,
+  )
+  assert.equal(next.researchTemplates.experiment.body, body)
+  assert.equal(next.researchTemplates.concept.title, "개념 카드")
+})
+
+test("a template write refuses malformed repository configuration and non-regular paths", async () => {
+  const git = fakeGit(defaults, { [templatePath]: "invalid json" })
+  const entry = git.entries.get(templatePath)
+  const input = { type: "concept", title: "개념", body: "## 개념", expectedRevision: entry.sha }
+  await assert.rejects(changeTemplate(git.api, input, previewTarget), { status: 422 })
+  entry.mode = "120000"
+  await assert.rejects(changeTemplate(git.api, input, previewTarget), { status: 422 })
+  entry.mode = "100644"
+  entry.size = maxTemplateFileBytes + 1
+  await assert.rejects(changeTemplate(git.api, input, previewTarget), { status: 413 })
+  assert.deepEqual(git.writes, [])
+})
+
+test("a concurrent branch update leaves the template unchanged and allows a retry", async () => {
+  const git = fakeGit()
+  const input = {
+    type: "journal",
+    title: "오늘의 실험",
+    body: "## 실험 결과\n",
+    expectedRevision: null,
+  }
+  const racingApi = (path, method, data) => {
+    if (method === "PATCH") {
+      assert.equal(data.force, false)
+      throw Object.assign(new Error("Reference head changed"), { status: 422 })
+    }
+    return git.api(path, method, data)
+  }
+  await assert.rejects(changeTemplate(racingApi, input, previewTarget), { status: 409 })
+  assert.equal(git.entries.has(templatePath), false)
+  const retry = await changeTemplate(git.api, input, previewTarget)
+  assert.equal(retry.templateRevision, git.entries.get(templatePath).sha)
+})
+
+test("a production template edit uses a protected base and leaves the active template in place until review", async () => {
+  const git = fakeGit()
+  const input = { type: "concept", title: "검토 제안", body: "## 개념\n", expectedRevision: null }
+  let protectedBranch = false
+  let proposed
+  let reviewRef
+  let pull
+  async function api(path, method = "GET", data) {
+    const route = path.slice(gitRoot.length)
+    assert.notEqual(method, "PATCH")
+    if (route === "/branches/v4") return { protected: protectedBranch }
+    if (route === "/git/ref/heads/v4") return git.api(gitRoot + "/git/ref/heads/codex/mvp")
+    if (route.startsWith("/pulls?")) return pull ? [pull] : []
+    if (route.startsWith("/git/ref/heads/codex/publish/"))
+      throw Object.assign(new Error("Missing review branch"), { status: 404 })
+    if (route === "/git/commits" && method === "POST") {
+      const commit = await git.api(path, method, data)
+      proposed = {
+        sha: commit.sha,
+        tree: { sha: data.tree },
+        parents: data.parents.map((sha) => ({ sha })),
+      }
+      return commit
+    }
+    if (proposed && route === "/git/commits/" + proposed.sha) return proposed
+    if (route === "/git/refs") {
+      assert.match(data.ref, /^refs\/heads\/codex\/publish\/[a-f0-9]{64}$/)
+      reviewRef = data.ref.slice("refs/heads/".length)
+      return {}
+    }
+    if (route === "/pulls" && method === "POST") {
+      assert.equal(data.base, "v4")
+      assert.equal(data.head, reviewRef)
+      pull = {
+        number: 7,
+        state: "open",
+        base: { ref: "v4", repo: { id: repositoryId } },
+        head: { ref: reviewRef, sha: proposed.sha, repo: { id: repositoryId } },
+      }
+      return pull
+    }
+    return git.api(path, method, data)
+  }
+  await assert.rejects(changeTemplate(api, input, productionTarget), { status: 403 })
+  assert.deepEqual(git.writes, [])
+  protectedBranch = true
+  const result = await changeTemplate(api, input, productionTarget)
+  assert.deepEqual(result, { sha: proposed.sha, review: 7, reviewRef })
+  assert.deepEqual(await changeTemplate(api, input, productionTarget), result)
+  pull.state = "closed"
+  pull.merged_at = null
+  await assert.rejects(changeTemplate(api, input, productionTarget), {
+    status: 422,
+    message: /#7.*다시 열거나/,
+  })
+  assert.equal((await getStructure(api, productionTarget)).templateRevision, null)
+})
 
 test("an administrator can retire an empty category without changing other Git snapshots", async () => {
   const git = fakeGit()

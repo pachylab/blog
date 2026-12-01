@@ -43,7 +43,12 @@ function reviewRecord(pull, target, reviewRef) {
   ) {
     throw new CmsError(502, "운영 검토 요청의 저장소와 브랜치를 확인할 수 없습니다.")
   }
-  return { sha: safeSha(pull.head.sha), review: pull.number, reviewRef }
+  return {
+    sha: safeSha(pull.head.sha),
+    review: pull.number,
+    reviewRef,
+    ...(pull.state === "closed" && !pull.merged_at && !pull.merged && { reviewClosed: true }),
+  }
 }
 
 export async function requestReview(api, target, change) {

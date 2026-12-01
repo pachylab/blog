@@ -144,3 +144,11 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 수정 커밋 `39cbb22ad9ed8f76e8adf6b2ec87ecde0d0a9f80`에서 공개 블로그를 외부 미리보기 프레임에 표시할 수 있게 하고 관리자 경로의 프레임 제한은 유지했다. 본문 바로가기, 검색 결과와 문서 탐색기의 키보드 이동, 대표 주소와 공유 메타데이터, 잘못된 주소에서 홈으로 돌아가는 404 화면을 수정했다.
 
 로컬 Chromium으로 사이트맵 20개 경로를 360·390·768·1024·1440px에서 렌더링했다. 100회 모두 가로 넘침과 브라우저 오류가 없었다. 내부 링크의 서로 다른 대상 21개, 대표 주소, 이미지, 404 응답을 확인했다. Node 22.16.0에서 정적 검사, 테스트 131개, 두 빌드와 격리 관리자·검색 브라우저 검사가 통과했다. 배포 검사는 실제 별칭의 버전을 대조하고 공개 페이지의 외부 프레임 표시와 데스크톱·모바일 전체 경로를 검증한다. [브랜치별 실행 결과](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
+
+### W06 관리자 공용 글 템플릿 편집
+
+개발 기준 `baecf0129129266076e14dd5f6bd5abfcd97e2dc`에서 기존 9개 문서 유형의 기본 제목과 Markdown 본문을 편집기에 연결했다. Preview는 인증된 관리자의 변경을 고정 파일 `content-templates.json`에 한 커밋으로 저장한다. 초기 설정은 빈 객체이며 기존 기본값을 사용한다. [관리 방법](docs/specifications/CMS_SPEC.md#공용-글-템플릿)
+
+- **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(135/135), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0. 원래 글과 첨부의 Git 트리는 기준 커밋과 같다.
+- **PASS** 격리 관리자 API와 Chromium에서 저장, 새로고침, 새 글에 삽입 및 저장, 두 번째 탭의 충돌과 편집본 보존을 검증했다. 로컬 편집기는 체크아웃에 새 설정이 반영되면 같은 템플릿을 읽었다. 닫힌 운영 PR의 중복 요청을 재현해 오류 처리와 회귀 검사를 추가했다.
+- **NOT_RUN** 실제 관리자 계정으로 공용 템플릿을 바꾸는 시험과 운영 발행. 배포된 체험 화면의 PC·모바일 검증과 화면 캡처는 해당 커밋의 실행에서 확인할 수 있다. [Preview Actions](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)

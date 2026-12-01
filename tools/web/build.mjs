@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { readArchiveDates } from "../content/archive-dates.mjs"
 import { collectContent } from "../content/collect.mjs"
+import { readCheckoutTemplates } from "../content/templates.mjs"
 import { renderAdminPage } from "./admin-page.mjs"
 import { deploymentTarget, productionTarget } from "./targets.mjs"
 
@@ -88,7 +89,10 @@ if (!pages) {
   await cp("tools/web/admin-frame.html", "public/admin-frame.html")
   if (!production) {
     await cp(output + "/404.html", "public/404.html")
-    await writeFile("public/admin-demo.html", renderAdminPage({ demo: true }))
+    await writeFile(
+      "public/admin-demo.html",
+      renderAdminPage({ demo: true, templates: await readCheckoutTemplates() }),
+    )
     await build({
       entryPoints: ["tools/web/demo-client.mjs"],
       outfile: "public/admin/demo.js",

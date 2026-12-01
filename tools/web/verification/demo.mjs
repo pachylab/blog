@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import path from "node:path"
+import { insertSavedTemplate, saveTemplateFromEditor } from "./templates.mjs"
 
 async function verifyWritingWidth(page, sample, evidence) {
   const viewport = page.viewportSize().width
@@ -100,6 +101,11 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
   await page.screenshot({
     path: path.join(evidence, mobile ? "admin-demo-mobile.png" : "admin-demo.png"),
   })
+  const savedTemplate = await saveTemplateFromEditor(
+    page,
+    path.join(evidence, mobile ? "admin-template-demo-mobile.png" : "admin-template-demo.png"),
+    { demo: true },
+  )
 
   if (!mobile) {
     await page.getByRole("button", { name: "편집", exact: true }).click()
@@ -121,6 +127,7 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
     await page.locator("#query").fill("")
     await page.getByRole("button", { name: "새 글", exact: true }).click()
     await page.locator("#library").waitFor({ state: "hidden" })
+    await insertSavedTemplate(page, savedTemplate)
     await page.locator("#title").fill("체험용 글")
     await page.locator("#slug").fill("preview-only")
     await page.locator("#subcategory").fill("sensors/vision")
@@ -158,7 +165,16 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
     await page.getByRole("button", { name: "나란히", exact: true }).click()
     await preview.locator("img").last().waitFor()
     assert.equal(await preview.locator("img").count(), 3)
+  } else {
+    await page.locator("#show-library").click()
+    page.once("dialog", (dialog) => dialog.accept())
+    await page.locator("#new-note").click()
+    await insertSavedTemplate(page, savedTemplate)
   }
+  await page.locator("#template-panel > summary").click()
+  await page.locator("#template-type").selectOption(savedTemplate.type)
+  assert.equal(await page.locator("#template-title").inputValue(), savedTemplate.title)
+  assert.equal(await page.locator("#template-body").inputValue(), savedTemplate.body)
   assert.deepEqual(unexpected, [])
   page.off("request", monitor)
 }

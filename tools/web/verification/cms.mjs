@@ -10,6 +10,7 @@ import { createAdmin } from "../../../api/admin.js"
 import { repositoryId } from "../content.mjs"
 import { verifyStructure } from "./structure.mjs"
 import { setImage } from "./demo.mjs"
+import { verifyGitTemplate } from "./templates.mjs"
 
 const fakeOrigin = "https://cms-test.invalid"
 const base = "/repos/pachylab/blog"
@@ -463,6 +464,21 @@ try {
       origin + "/api/admin?" + new URLSearchParams({ action: "note", path: file }),
     )
     assert.equal((await opened.json()).markdown, mixed.replace("둘", "두"))
+    publication = "queued"
+    const filesBeforeTemplate = new Map(
+      trees.get(commits.get(head).tree).map((entry) => [entry.path, entry.sha]),
+    )
+    await verifyGitTemplate(mixedPage, origin, evidence)
+    const filesAfterTemplate = new Map(
+      trees.get(commits.get(head).tree).map((entry) => [entry.path, entry.sha]),
+    )
+    const allPaths = new Set([...filesBeforeTemplate.keys(), ...filesAfterTemplate.keys()])
+    assert.deepEqual(
+      [...allPaths]
+        .filter((file) => filesBeforeTemplate.get(file) !== filesAfterTemplate.get(file))
+        .sort(),
+      ["content-templates.json", "content/physical-ai/browser-template-note.md"],
+    )
   } finally {
     await mixedPage.close()
   }

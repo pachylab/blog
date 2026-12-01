@@ -29,12 +29,8 @@ import {
   categoryForFile,
   isCategoryVisible,
 } from "../content/registry.mjs"
-import {
-  editableMetadata,
-  researchTemplates,
-  legacyDocumentId,
-  MetadataIssue,
-} from "../content/metadata.mjs"
+import { editableMetadata, legacyDocumentId, MetadataIssue } from "../content/metadata.mjs"
+import { readCheckoutTemplates } from "../content/templates.mjs"
 import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
 import { collectContent } from "../content/collect.mjs"
 import {
@@ -487,7 +483,7 @@ async function route(req, res) {
   if (req.method === "GET" && url.pathname === "/api/structure")
     return send(res, 200, {
       registry,
-      templates: researchTemplates,
+      templates: await readCheckoutTemplates(root),
       writableCategories: registry.categories
         .filter((row) => editableCategory(registry, row))
         .map((row) => row.id),
