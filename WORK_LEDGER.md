@@ -120,3 +120,11 @@ W08의 후보 검토는 가능하다. G3의 기존 글 수정·실제 재발행�
 - 기존 글·첨부의 Git 트리는 사용자 커밋의 `9bce44042b4c5bdc0c28e0bbca5687d8049456d8`와 같다.
 - **PASS** Node 22.16.0과 npm 10.9.2에서 `npm ci`, `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build` 모두 종료 코드 0.
 - **PASS** 격리 Chromium에서 `tools/web/verification/cms.mjs`와 체험 화면의 `verifyDemo`가 통과했다. 다섯 너비와 두 테마, 검색·필터·정렬, 키보드 글 열기, 모바일 화면 전환 중 미저장 본문과 검색어 보존을 확인했다. 배포한 커밋의 스크린샷은 해당 실행의 `pachylab-remote-browser` 아티팩트에 보관한다. [Preview 검증 실행](https://github.com/pachylab/blog/actions/workflows/mvp-verify.yml?query=branch%3Acodex%2Fmvp)
+
+### W05 사용자 화면 재검토 — 홈 카드형 표현 제거
+
+사용자가 Preview 홈의 큰 배경 박스, 둥근 모서리와 강조 상단선이 인위적으로 보인다고 확인했다. 디자인 커밋 `b02caf8d226f2cf1505be4af755021af808316c6`에서 소개 영역을 제목·설명·텍스트 링크·얇은 구분선만 남긴 문서형 구조로 바꿨다. 연구 분야도 배경 카드 대신 데스크톱 2열, 모바일 1열의 평면 목록으로 바꿨다. 콘텐츠, 관리자 게시 흐름과 운영 `v4`는 변경하지 않았다.
+
+- **PASS** Node 22.16.0과 npm 10.9.2에서 `npm run check`, `npm test`(130/130), `npm run web:pages`, `npm run web:build`가 모두 종료 코드 0이었다.
+- **PASS** 로컬 Chromium에서 1440×960과 390×844 홈을 렌더링했다. 소개와 분야 링크의 계산된 배경은 투명, 모서리 반경과 상단 테두리는 0이었다. 데스크톱 2열·모바일 1열 및 가로 넘침 없음도 확인했다.
+- **READY_FOR_REMOTE** 원격 검증은 배포 SHA의 같은 계산 스타일을 검사하고 스크린샷을 남기도록 보강했다. `codex/mvp` 원격 반영과 Vercel Preview alias 갱신은 소유자 승인 후 수행한다.
