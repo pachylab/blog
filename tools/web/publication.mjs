@@ -3,7 +3,7 @@ import { postUrl, validNote } from "./content.mjs"
 import { reviewStatus } from "./review.mjs"
 import { gitRoot, repository } from "./targets.mjs"
 
-async function servedPage(origin, path, sha, request) {
+async function servedPage(origin, path, sha, request, resolveRoute) {
   try {
     const marker = await request(origin + "/blog/build-version.json?revision=" + sha, {
       cache: "no-store",
@@ -11,7 +11,7 @@ async function servedPage(origin, path, sha, request) {
       signal: AbortSignal.timeout(6_000),
     })
     if (!marker.ok || (await marker.json()).revision !== sha) return null
-    const url = origin + postUrl(path)
+    const url = origin + (await resolveRoute(path))
     const page = await request(url + "?revision=" + sha, {
       method: "HEAD",
       redirect: "manual",
@@ -39,7 +39,7 @@ async function pendingState(api, target, sha, fallback) {
   return ref.object?.sha && ref.object.sha !== sha ? "superseded" : fallback
 }
 
-async function previewState(api, target, run, sha, path, request) {
+async function previewState(api, target, run, sha, path, request, resolveRoute) {
   const { jobs } = await api(
     gitRoot + "/actions/runs/" + Number(run.id) + "/jobs?filter=all&per_page=100",
   )
@@ -56,14 +56,14 @@ async function previewState(api, target, run, sha, path, request) {
     if (run.conclusion !== "success")
       return { state: verify?.conclusion === "success" ? "verificationFailed" : "buildFailed" }
     return (
-      (await servedPage(target.blogOrigin, path, sha, request)) ?? {
+      (await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
         state: await pendingState(api, target, sha, "deploying"),
       }
     )
   }
   if (deploy.status !== "completed") return { state: "deploying" }
   if (deploy.conclusion !== "success") {
-    const live = await servedPage(target.blogOrigin, path, sha, request)
+    const live = await servedPage(target.blogOrigin, path, sha, request, resolveRoute)
     if (live?.state === "published") return { ...live, state: "manualPublished" }
     const credentials = deploy.steps?.find((step) => step.name === "Require Vercel preview token")
     return {
@@ -80,13 +80,13 @@ async function previewState(api, target, run, sha, path, request) {
   }
   if (browser?.conclusion !== "success") return { state: "deploying" }
   return (
-    (await servedPage(target.blogOrigin, path, sha, request)) ?? {
+    (await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
       state: await pendingState(api, target, sha, "deploying"),
     }
   )
 }
 
-export async function publication(api, input, target, request = fetch) {
+export async function publication(api, input, target, request = fetch, resolveRoute = postUrl) {
   const { path } = input
   let sha = safeSha(input.sha)
   if (!validNote(path)) throw new CmsError(400, "게시글 주소를 확인하세요.")
@@ -114,7 +114,10 @@ export async function publication(api, input, target, request = fetch) {
   result.actions = "https://github.com/" + repository + "/actions/runs/" + Number(run.id)
   if (run.status === "queued" || run.status === "requested") return { ...result, state: "queued" }
   if (target.mode === "preview") {
-    return { ...result, ...(await previewState(api, target, run, sha, path, request)) }
+    return {
+      ...result,
+      ...(await previewState(api, target, run, sha, path, request, resolveRoute)),
+    }
   }
   if (run.status !== "completed") return { ...result, state: "building" }
   if (run.conclusion !== "success") {
@@ -122,7 +125,7 @@ export async function publication(api, input, target, request = fetch) {
   }
   return {
     ...result,
-    ...((await servedPage(target.blogOrigin, path, sha, request)) ?? {
+    ...((await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
       state: await pendingState(api, target, sha, "deploying"),
     }),
   }

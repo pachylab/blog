@@ -3,6 +3,7 @@ import breadcrumbsStyle from "./styles/breadcrumbs.scss"
 import { FullSlug, SimpleSlug, resolveRelative, simplifySlug } from "../util/path"
 import { classNames } from "../util/lang"
 import { trieFromAllFiles } from "../util/ctx"
+import type { QuartzPluginData } from "../plugins/vfile"
 
 type CrumbData = {
   displayName: string
@@ -26,6 +27,10 @@ interface BreadcrumbOptions {
    * Whether to display the current page in the breadcrumbs.
    */
   showCurrentPage: boolean
+  trail?: (
+    file: QuartzPluginData,
+    allFiles: QuartzPluginData[],
+  ) => { name: string; slug: FullSlug }[] | undefined
 }
 
 const defaultOptions: BreadcrumbOptions = {
@@ -93,30 +98,25 @@ export default ((opts?: Partial<BreadcrumbOptions>) => {
       )
     }
 
-    const trie = trieFromAllFiles(allFiles)
-    const slugParts = slug.split("/")
-    const pathNodes = trie.ancestryChain(slugParts)
-
-    if (!pathNodes) {
-      return null
+    const registered = options.trail?.(fileData, allFiles)
+    const crumbs: CrumbData[] = []
+    if (registered) {
+      crumbs.push(formatCrumb(options.rootName, slug, "/" as SimpleSlug, true))
+      for (const item of registered) {
+        crumbs.push(formatCrumb(item.name, slug, simplifySlug(item.slug), true))
+      }
+    } else {
+      const pathNodes = trieFromAllFiles(allFiles).ancestryChain(slug.split("/"))
+      if (!pathNodes) return null
+      for (const [index, node] of pathNodes.entries()) {
+        const titled =
+          options.resolveFrontmatterTitle &&
+          Boolean(node.data?.title && node.data.title !== "index")
+        const name = index === 0 ? options.rootName : titled ? node.data!.title : node.displayName
+        crumbs.push(formatCrumb(name, slug, simplifySlug(node.slug), titled || index === 0))
+      }
     }
-
-    const crumbs: CrumbData[] = pathNodes.map((node, idx) => {
-      const hasFrontmatterTitle =
-        options.resolveFrontmatterTitle && Boolean(node.data?.title && node.data.title !== "index")
-      const displayName = hasFrontmatterTitle ? node.data!.title : node.displayName
-      const crumb = formatCrumb(displayName, slug, simplifySlug(node.slug), hasFrontmatterTitle)
-      if (idx === 0) {
-        crumb.displayName = options.rootName
-      }
-
-      // For last node (current page), set empty path
-      if (idx === pathNodes.length - 1) {
-        crumb.path = ""
-      }
-
-      return crumb
-    })
+    if (crumbs.length) crumbs[crumbs.length - 1].path = ""
 
     if (!options.showCurrentPage) {
       crumbs.pop()
@@ -140,7 +140,9 @@ export default ((opts?: Partial<BreadcrumbOptions>) => {
 
           return (
             <div class={classes.join(" ")}>
-              <a href={crumb.path}>{crumb.displayName}</a>
+              <a href={crumb.path} aria-current={isCurrentPage ? "page" : undefined}>
+                {crumb.displayName}
+              </a>
               {!isCurrentPage && <p>{` ${options.spacerSymbol} `}</p>}
             </div>
           )

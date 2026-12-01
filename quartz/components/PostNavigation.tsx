@@ -2,17 +2,30 @@ import { QuartzComponent, QuartzComponentProps } from "./types"
 import { QuartzPluginData } from "../plugins/vfile"
 import { FullSlug, isFolderPath, resolveRelative } from "../util/path"
 import { byDateAndAlphabetical } from "./PageList"
+import { categoryOf } from "../util/publicContent"
 
 export function isBlogPost(file: QuartzPluginData): file is QuartzPluginData & { slug: FullSlug } {
   return Boolean(
     file.slug?.includes("/") &&
     !isFolderPath(file.slug) &&
     file.frontmatter?.listing !== true &&
-    file.frontmatter?.draft !== true,
+    file.frontmatter?.listEntry !== true &&
+    file.frontmatter?.draft !== true &&
+    file.frontmatter?.draft !== "true",
   )
 }
 
 const parent = (slug: FullSlug) => slug.slice(0, slug.lastIndexOf("/"))
+const seriesOf = (file: QuartzPluginData) => {
+  const value = file.frontmatter?.series
+  return typeof value === "string" ? value.trim() : ""
+}
+const seriesOrder = (file: QuartzPluginData) => {
+  const value = file.frontmatter?.seriesOrder
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : Number.MAX_SAFE_INTEGER
+}
 
 const PostNavigation: QuartzComponent = ({ allFiles, cfg, fileData }: QuartzComponentProps) => {
   if (!isBlogPost(fileData)) return null
@@ -22,14 +35,26 @@ const PostNavigation: QuartzComponent = ({ allFiles, cfg, fileData }: QuartzComp
   const posts = allFiles.filter(isBlogPost)
   const sort = byDateAndAlphabetical(cfg)
   const order: typeof sort = (a, b) => sort(a, b) || a.slug!.localeCompare(b.slug!)
+  const category = categoryOf(fileData)
+  const series = seriesOf(fileData)
+  const seriesPosts = series
+    ? posts
+        .filter((post) => seriesOf(post) === series)
+        .sort((a, b) => seriesOrder(a) - seriesOrder(b) || order(b, a))
+    : []
+  const seriesIndex = seriesPosts.findIndex((post) => post.slug === slug)
   const siblings = posts
-    .filter((post) => post.slug.split("/")[0] === slug.split("/")[0])
+    .filter((post) =>
+      category
+        ? categoryOf(post)?.id === category.id
+        : post.slug.split("/")[0] === slug.split("/")[0],
+    )
     .sort(order)
   const index = siblings.findIndex((post) => post.slug === slug)
   if (index < 0) return null
 
-  const newer = siblings[index - 1]
-  const older = siblings[index + 1]
+  const newer = seriesPosts.length > 1 ? seriesPosts[seriesIndex + 1] : siblings[index - 1]
+  const older = seriesPosts.length > 1 ? seriesPosts[seriesIndex - 1] : siblings[index + 1]
   const tags = new Set(fileData.frontmatter?.tags)
   const related = posts
     .filter((post) => ![slug, older?.slug, newer?.slug].includes(post.slug))
@@ -37,16 +62,35 @@ const PostNavigation: QuartzComponent = ({ allFiles, cfg, fileData }: QuartzComp
       post,
       score:
         2 * (post.frontmatter?.tags?.filter((tag) => tags.has(tag)).length ?? 0) +
+        Number(!!category && categoryOf(post)?.id === category.id) +
         Number(parent(post.slug) === folder),
     }))
     .filter(({ score }) => score > 0)
     .sort((a, b) => b.score - a.score || order(a.post, b.post))
     .slice(0, 3)
 
-  if (!newer && !older && !related.length) return null
+  if (!newer && !older && !related.length && seriesPosts.length < 2) return null
 
   return (
     <nav class="post-navigation" aria-label="게시글 이동">
+      {seriesPosts.length > 1 && (
+        <section class="research-series">
+          <h2>{series}</h2>
+          <ol>
+            {seriesPosts.map((post) => (
+              <li key={post.slug}>
+                {post.slug === slug ? (
+                  <strong aria-current="page">{post.frontmatter?.title}</strong>
+                ) : (
+                  <a class="internal" href={resolveRelative(slug, post.slug)}>
+                    {post.frontmatter?.title}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
       {(older || newer) && (
         <div class="post-neighbors">
           {older && (

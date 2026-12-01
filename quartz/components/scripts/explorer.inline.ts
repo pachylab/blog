@@ -1,6 +1,7 @@
 import { FileTrieNode } from "../../util/fileTrie"
 import { FullSlug, resolveRelative, simplifySlug } from "../../util/path"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
+import type { PublicNavigationNode } from "../../util/publicContent"
 
 type MaybeHTMLElement = HTMLElement | undefined
 
@@ -107,9 +108,14 @@ function closeSiblingFolders(folderContainer: HTMLElement) {
 
 function enforceCurrentFolderPath(parentList: Element, currentSlug: FullSlug) {
   const folderItems = directFolderItems(parentList)
-  const currentFolder = folderItems.find(({ folderContainer }) =>
-    folderContainsSlug(folderContainer.dataset.folderpath, currentSlug),
-  )
+  const currentFolder =
+    folderItems.find(
+      ({ folderContainer, folderOuter }) =>
+        folderContainer.dataset.folderpath === currentSlug || folderOuter.querySelector(".active"),
+    ) ??
+    folderItems.find(({ folderContainer }) =>
+      folderContainsSlug(folderContainer.dataset.folderpath, currentSlug),
+    )
 
   if (!currentFolder) return
 
@@ -142,21 +148,18 @@ function openFolderOnly(this: HTMLElement) {
   persistExplorerState()
 }
 
-function toggleExplorer(this: HTMLElement) {
-  const nearestExplorer = this.closest(".explorer") as HTMLElement
-  if (!nearestExplorer) return
-  const explorerCollapsed = nearestExplorer.classList.toggle("collapsed")
-  nearestExplorer.setAttribute(
-    "aria-expanded",
-    nearestExplorer.getAttribute("aria-expanded") === "true" ? "false" : "true",
-  )
+function setExplorerState(explorer: HTMLElement, open: boolean, mobile: boolean) {
+  explorer.classList.toggle("collapsed", !open)
+  explorer.querySelector(".mobile-explorer")?.setAttribute("aria-expanded", String(open))
+  const content = explorer.querySelector<HTMLElement>(".explorer-content")
+  if (content) content.inert = mobile && !open
+  document.documentElement.classList.toggle("mobile-no-scroll", mobile && open)
+}
 
-  if (!explorerCollapsed) {
-    // Stop <html> from being scrollable when mobile explorer is open
-    document.documentElement.classList.add("mobile-no-scroll")
-  } else {
-    document.documentElement.classList.remove("mobile-no-scroll")
-  }
+function toggleExplorer(this: HTMLElement) {
+  const explorer = this.closest<HTMLElement>(".explorer")
+  if (!explorer) return
+  setExplorerState(explorer, explorer.classList.contains("collapsed"), true)
 }
 
 function toggleFolder(evt: MouseEvent) {
@@ -251,7 +254,9 @@ function createFolderNode(
 
   // if this folder is a prefix of the current path we
   // want to open it anyways
-  const folderIsPrefixOfCurrentSlug = folderContainsSlug(folderPath, currentSlug)
+  const folderIsPrefixOfCurrentSlug =
+    folderContainsSlug(folderPath, currentSlug) ||
+    node.entries().some(([slug]) => slug === currentSlug)
   const shouldOpen = folderIsPrefixOfCurrentSlug || (isHomeSlug(currentSlug) && !isCollapsed)
 
   if (shouldOpen) {
@@ -266,6 +271,49 @@ function createFolderNode(
   }
 
   return li
+}
+
+function applyNavigation(trie: FileTrieNode, navigation: PublicNavigationNode[]) {
+  const rules = new Map(navigation.map((category) => [category.slug, category]))
+  const entries = new Map(trie.entries())
+  const parents = new Map<FileTrieNode, FileTrieNode>()
+  for (const folder of entries.values()) {
+    for (const child of folder.children) parents.set(child, folder)
+  }
+
+  function move(node: FileTrieNode, destination: FileTrieNode) {
+    const parent = parents.get(node)
+    if (!parent || parent === destination) return
+    for (
+      let ancestor: FileTrieNode | undefined = destination;
+      ancestor;
+      ancestor = parents.get(ancestor)
+    ) {
+      if (ancestor === node) return
+    }
+    parent.children = parent.children.filter((child) => child !== node)
+    destination.children.push(node)
+    parents.set(node, destination)
+  }
+
+  for (const [slug, node] of entries) {
+    const rule = rules.get(slug)
+    if (rule) {
+      node.displayName = rule.title
+      const parent = rule.parentSlug ? entries.get(rule.parentSlug) : trie
+      if (parent) move(node, parent)
+      continue
+    }
+    const category = node.data?.categoryPath
+    if (category && !folderContainsSlug(category, slug)) {
+      const destination = entries.get(category)
+      if (destination) move(node, destination)
+    }
+  }
+
+  return (a: FileTrieNode, b: FileTrieNode) =>
+    (rules.get(a.slug)?.order ?? Number.MAX_SAFE_INTEGER) -
+    (rules.get(b.slug)?.order ?? Number.MAX_SAFE_INTEGER)
 }
 
 async function setupExplorer(currentSlug: FullSlug) {
@@ -293,6 +341,10 @@ async function setupExplorer(currentSlug: FullSlug) {
     const data = await fetchData
     const entries = [...Object.entries(data)] as [FullSlug, ContentDetails][]
     const trie = FileTrieNode.fromEntries(entries)
+    const navigation: PublicNavigationNode[] = JSON.parse(explorer.dataset.navigation || "[]")
+    const orderNavigation = applyNavigation(trie, navigation)
+    const hidden: Set<FullSlug> = new Set(JSON.parse(explorer.dataset.hiddenNavigation || "[]"))
+    if (hidden.size) trie.filter((node) => !hidden.has(node.slug))
 
     // Apply functions in order
     for (const fn of opts.order) {
@@ -304,7 +356,7 @@ async function setupExplorer(currentSlug: FullSlug) {
           if (opts.mapFn) trie.map(opts.mapFn)
           break
         case "sort":
-          if (opts.sortFn) trie.sort(opts.sortFn)
+          if (opts.sortFn) trie.sort((a, b) => orderNavigation(a, b) || opts.sortFn(a, b))
           break
       }
     }
@@ -359,6 +411,21 @@ async function setupExplorer(currentSlug: FullSlug) {
       button.addEventListener("click", toggleExplorer)
       window.addCleanup(() => button.removeEventListener("click", toggleExplorer))
     }
+    const closeOnEscape = (event: KeyboardEvent) => {
+      const button = explorer.querySelector<HTMLButtonElement>(".mobile-explorer")
+      if (
+        event.key !== "Escape" ||
+        !button?.checkVisibility() ||
+        explorer.classList.contains("collapsed")
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      setExplorerState(explorer, false, true)
+      button.focus()
+    }
+    explorer.addEventListener("keydown", closeOnEscape)
+    window.addCleanup(() => explorer.removeEventListener("keydown", closeOnEscape))
 
     // Set up folder click handlers
     if (opts.folderClickBehavior === "collapse") {
@@ -405,17 +472,8 @@ document.addEventListener("nav", async (e: CustomEventMap["nav"]) => {
     const mobileExplorer = explorerElement.querySelector(".mobile-explorer")
     if (!mobileExplorer) continue
 
-    if (mobileExplorer.checkVisibility()) {
-      explorerElement.classList.add("collapsed")
-      explorerElement.setAttribute("aria-expanded", "false")
-
-      // Allow <html> to be scrollable when mobile explorer is collapsed
-      document.documentElement.classList.remove("mobile-no-scroll")
-    } else {
-      explorerElement.classList.remove("collapsed")
-      explorerElement.setAttribute("aria-expanded", "true")
-      document.documentElement.classList.remove("mobile-no-scroll")
-    }
+    const mobile = mobileExplorer.checkVisibility()
+    setExplorerState(explorerElement, !mobile, mobile)
 
     mobileExplorer.classList.remove("hide-until-loaded")
   }
@@ -429,13 +487,12 @@ window.addEventListener("resize", function () {
     const mobileExplorer = explorerElement.querySelector(".mobile-explorer")
     if (!mobileExplorer) continue
 
-    if (!mobileExplorer.checkVisibility()) {
-      explorerElement.classList.remove("collapsed")
-      explorerElement.setAttribute("aria-expanded", "true")
-      document.documentElement.classList.remove("mobile-no-scroll")
-    } else if (!explorerElement.classList.contains("collapsed")) {
-      document.documentElement.classList.add("mobile-no-scroll")
-    }
+    const mobile = mobileExplorer.checkVisibility()
+    setExplorerState(
+      explorerElement,
+      !mobile || !explorerElement.classList.contains("collapsed"),
+      mobile,
+    )
   }
 })
 

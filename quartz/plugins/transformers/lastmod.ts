@@ -3,6 +3,7 @@ import { Repository } from "@napi-rs/simple-git"
 import { QuartzTransformerPlugin } from "../types"
 import path from "path"
 import { styleText } from "util"
+import { repositoryContentPath } from "../../util/contentProvenance"
 
 export interface Options {
   priority: ("frontmatter" | "git" | "filesystem")[]
@@ -49,7 +50,9 @@ export const CreatedModifiedDate: QuartzTransformerPlugin<Partial<Options>> = (u
           let repositoryWorkdir: string
           if (opts.priority.includes("git")) {
             try {
-              repo = Repository.discover(ctx.argv.directory)
+              repo = Repository.discover(
+                process.env.PACHYLAB_CONTENT_ORIGIN_MANIFEST ? process.cwd() : ctx.argv.directory,
+              )
               repositoryWorkdir = repo.workdir() ?? ctx.argv.directory
             } catch (e) {
               console.log(
@@ -77,10 +80,13 @@ export const CreatedModifiedDate: QuartzTransformerPlugin<Partial<Options>> = (u
                 created ||= file.data.frontmatter.created as MaybeDate
                 modified ||= file.data.frontmatter.modified as MaybeDate
                 published ||= file.data.frontmatter.published as MaybeDate
-              } else if (source === "git" && repo) {
+              } else if (source === "git" && repo && !modified) {
                 try {
-                  const relativePath = path.relative(repositoryWorkdir, fullFp)
-                  modified ||= await repo.getFileLatestModifiedDateAsync(relativePath)
+                  const relativePath = process.env.PACHYLAB_CONTENT_ORIGIN_MANIFEST
+                    ? repositoryContentPath(fp)
+                    : path.relative(repositoryWorkdir, fullFp)
+                  if (relativePath)
+                    modified = await repo.getFileLatestModifiedDateAsync(relativePath)
                 } catch {
                   console.log(
                     styleText(

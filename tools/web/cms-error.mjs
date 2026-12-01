@@ -5,6 +5,12 @@ export class CmsError extends Error {
   }
 }
 
+export class ContentValidationError extends CmsError {
+  constructor(status, message) {
+    super(status, "콘텐츠 검증에 실패했습니다. " + message)
+  }
+}
+
 const shaPattern = /^[a-f0-9]{40}$/
 
 export function safeSha(value) {

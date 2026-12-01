@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { build } from "esbuild"
-import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { collectContent } from "../content/collect.mjs"
 import { renderAdminPage } from "./admin-page.mjs"
 import { deploymentTarget, productionTarget } from "./targets.mjs"
 
@@ -36,11 +39,31 @@ if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
 
 const output = pages ? "public" : "public/blog"
 const host = new URL(target.blogOrigin).host
-await rm("public", { recursive: true, force: true })
-execFileSync(process.execPath, ["quartz/bootstrap-cli.mjs", "build", "--output", output], {
-  stdio: "inherit",
-  env: { ...process.env, PACHYLAB_PREVIEW_BASE_URL: host + "/blog" },
-})
+const staging = await mkdtemp(join(tmpdir(), "pachylab-content-"))
+try {
+  const directory = join(staging, "input")
+  const origins = join(staging, "manifest.json")
+  const manifest =
+    JSON.stringify(await collectContent({ output: directory, revision }), null, 2) + "\n"
+  await writeFile(origins, manifest)
+  await rm("public", { recursive: true, force: true })
+  execFileSync(
+    process.execPath,
+    ["quartz/bootstrap-cli.mjs", "build", "--directory", directory, "--output", output],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        PACHYLAB_PREVIEW_BASE_URL: host + "/blog",
+        PACHYLAB_CONTENT_ORIGIN_MANIFEST: origins,
+      },
+    },
+  )
+  await mkdir(".quartz-cache", { recursive: true })
+  await writeFile(".quartz-cache/content-input-manifest.json", manifest)
+} finally {
+  await rm(staging, { recursive: true, force: true })
+}
 await writeFile(output + "/build-version.json", JSON.stringify({ revision }) + "\n")
 
 if (!pages) {

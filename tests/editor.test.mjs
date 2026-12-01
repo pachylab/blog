@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -13,6 +13,78 @@ test("local editor gates writes, checks revisions, and keeps content after build
   t.after(() => rm(root, { recursive: true, force: true }))
   execFileSync("git", ["init", "--quiet", "-b", "codex/mvp"], { cwd: root })
   await mkdir(path.join(root, "content"))
+
+  const registryFile = path.join(root, "content-registry.json")
+  const source = {
+    id: "blog",
+    name: "Fixture",
+    description: "",
+    order: 1,
+    enabled: true,
+    repository: "pachylab/blog",
+    repositoryId: 1247492506,
+    branches: { preview: "codex/mvp", production: "v4" },
+    root: "content",
+    urlPrefix: "",
+    access: "edit",
+    publish: true,
+  }
+  const registry = {
+    version: 1,
+    sources: [source],
+    categories: ["physical-ai", "projects"].map((id) => ({
+      id,
+      name: id,
+      description: "",
+      order: 1,
+      enabled: true,
+      sourceId: "blog",
+      nav: true,
+      parentId: null,
+      path: "content/" + id,
+      urlPath: id,
+    })),
+  }
+  registry.sources.push({
+    ...source,
+    id: "lab",
+    name: "Local Lab",
+    root: "content/laboratory",
+    urlPrefix: "lab",
+  })
+  registry.sources.push({
+    ...source,
+    id: "library",
+    name: "Archive",
+    root: "content/library",
+    urlPrefix: "archive",
+    access: "read",
+  })
+  registry.categories.push({
+    ...registry.categories[0],
+    id: "sensors",
+    name: "센서",
+    sourceId: "lab",
+    path: "content/laboratory/instruments",
+    urlPath: "research/sensors",
+    parentId: "physical-ai",
+  })
+  await writeFile(registryFile, JSON.stringify(registry))
+  execFileSync("git", ["add", "content-registry.json"], { cwd: root })
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "Registry fixture",
+    ],
+    { cwd: root },
+  )
 
   const socket = createServer()
   await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve))
@@ -79,6 +151,76 @@ test("local editor gates writes, checks revisions, and keeps content after build
   assert.equal((await request("commit", { ...note, revision })).status, 422)
   const file = path.join(root, "content/physical-ai/motion-planning.md")
   assert.match(await readFile(file, "utf8"), /# Waypoints/)
+  async function get(endpoint) {
+    return fetch(origin + "/api/" + endpoint, { headers: { Cookie: session } })
+  }
+  const structure = await (await get("structure")).json()
+  assert.ok(structure.templates.experiment.body.includes("가설"))
+  assert.ok(structure.registry.categories.some((entry) => entry.id === "sensors"))
+  const local = await request("save", {
+    ...note,
+    category: "sensors",
+    metadata: { type: "experiment", series: "Research" },
+  })
+  assert.equal(local.status, 200)
+  const created = await local.json()
+  assert.equal(created.path, "content/laboratory/instruments/motion-planning.md")
+  assert.equal(created.url, "/blog/research/sensors/motion-planning")
+  assert.equal(created.sourceId, "lab")
+  const moved = await request("save", {
+    ...note,
+    path: created.path,
+    categoryId: "projects",
+    revision: created.revision,
+  })
+  assert.equal(moved.status, 200)
+  const updated = await moved.json()
+  assert.equal(updated.url, created.url)
+  assert.equal(updated.contentId, created.contentId)
+  assert.equal(updated.metadata.type, "experiment")
+  assert.equal(updated.category, "projects")
+  const list = await (await get("notes")).json()
+  assert.deepEqual(list.find((entry) => entry.path === created.path)?.category, "projects")
+  const archive = "content/library/archived.md"
+  await mkdir(path.join(root, "content/library"), { recursive: true })
+  await writeFile(path.join(root, archive), "# Read only\n")
+  const archived = await (await get("note?" + new URLSearchParams({ path: archive }))).json()
+  assert.equal(archived.writable, false)
+  assert.equal(
+    (await request("save", { ...note, path: archive, revision: archived.revision })).status,
+    403,
+  )
+  assert.equal((await request("upload", { path: archive, bytes: "AAAA" })).status, 403)
+  await writeFile(
+    registryFile,
+    JSON.stringify({
+      version: 1,
+      sources: registry.sources.filter((entry) => entry.id === "lab"),
+      categories: [
+        { ...registry.categories.find((entry) => entry.id === "sensors"), parentId: null },
+      ],
+    }),
+  )
+  assert.equal(
+    (await request("save", { ...note, path: archive, revision: archived.revision })).ok,
+    false,
+  )
+  registry.categories.find((entry) => entry.id === "physical-ai").enabled = false
+  await writeFile(registryFile, JSON.stringify(registry))
+  assert.ok(!(await (await get("structure")).json()).writableCategories.includes("sensors"))
+  assert.equal(
+    (await request("save", { ...note, category: "sensors", slug: "hidden-child" })).status,
+    400,
+  )
+  registry.sources.find((entry) => entry.id === "lab").enabled = false
+  await writeFile(registryFile, JSON.stringify(registry))
+  assert.equal(
+    (await request("save", { ...note, path: created.path, revision: updated.revision })).ok,
+    false,
+  )
+  await rm(registryFile)
+  assert.equal((await get("structure")).status, 422)
+  assert.equal((await request("save", { ...note, slug: "missing-registry" })).status, 422)
   assert.equal((await request("logout", {})).status, 200)
   assert.equal((await request("save", { ...note, revision })).status, 401)
 })

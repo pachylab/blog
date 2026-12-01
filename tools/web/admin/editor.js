@@ -1,3 +1,5 @@
+import { structureManagement } from "./structure.js"
+
 const field = (id) => document.getElementById(id)
 const loginErrors = new Map([
   ["restart", "로그인 요청을 확인할 수 없습니다. 이 화면에서 GitHub 로그인을 다시 시작하세요."],
@@ -23,12 +25,6 @@ const loginErrors = new Map([
   ["token", "GitHub App 설정에서 사용자 액세스 토큰 만료를 활성화하세요."],
   ["auth", "GitHub 로그인을 완료할 수 없습니다. 다시 시도하세요."],
 ])
-const names = { "physical-ai": "Physical AI", journal: "Journal", wiki: "Wiki", "": "루트" }
-const categoryName = (category) =>
-  category
-    .split("/")
-    .map((part, index) => (index ? part : (names[part] ?? part)))
-    .join(" / ")
 const stage = {
   queued: "GitHub에 저장했습니다. 빌드 대기 중입니다.",
   building: "GitHub Actions에서 빌드하고 있습니다.",
@@ -65,7 +61,6 @@ const finalStages = new Set([
 ])
 const deploymentsUrl = "https://vercel.com/pachylab/pachylab-blog-preview/deployments"
 const slugPattern = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
-const categories = ["physical-ai", "journal", "wiki"]
 const folderPath = (path) => path.split("/").slice(1, -1).join("/")
 const keyboard = {
   heading: (text) => "## " + (text || "제목"),
@@ -106,7 +101,10 @@ export function startEditor(api, { demo = false } = {}) {
   const form = field("note-form")
   const markdown = field("markdown")
   const frame = field("preview")
-  const initialOptions = [...field("category").options]
+  let structure
+  let openedNote
+  let initialMetadata = {}
+  const selectedNotes = new Map()
   let categoriesByPath = []
   let notes = []
   let currentPath = null
@@ -126,6 +124,20 @@ export function startEditor(api, { demo = false } = {}) {
   let lastPublication
   let production = false
   let publicationTimer
+  const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
+  const registryCategories = () => structure?.registry.categories ?? []
+  const categoryById = (id) => registryCategories().find((item) => item.id === id)
+  const categoryName = (id) => categoryById(id)?.name ?? id?.replaceAll("/", " / ") ?? "루트"
+  const sourceById = (id) => structure?.registry.sources.find((item) => item.id === id)
+  const editableCategories = () =>
+    registryCategories().filter((item) => {
+      if (sourceById(item.sourceId)?.access !== "edit") return false
+      for (let current = item; current; current = categoryById(current.parentId)) {
+        const source = sourceById(current.sourceId)
+        if (!current.enabled || !source?.enabled || !source.publish) return false
+      }
+      return true
+    })
 
   function say(message, error = false) {
     const output = field("status")
@@ -134,6 +146,38 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   function payload() {
+    const metadata = {}
+    for (const [key, id] of [
+      ["description", "description"],
+      ["type", "document-type"],
+      ["status", "document-status"],
+      ["created", "document-created"],
+      ["published", "document-published"],
+      ["series", "document-series"],
+    ]) {
+      const value = field(id).value
+      if (value || initialMetadata[key]) metadata[key] = value
+    }
+    const listing = field("document-listing").checked
+    if (listing || Object.hasOwn(initialMetadata, "listing")) metadata.listing = listing
+    const aliases = field("document-aliases")
+      .value.split(",")
+      .map((value) => value.trim())
+      .filter(Boolean)
+    if (aliases.length || Object.hasOwn(initialMetadata, "aliases")) metadata.aliases = aliases
+    for (const [key, id] of [
+      ["order", "document-order"],
+      ["seriesOrder", "document-series-order"],
+    ]) {
+      const value = field(id).value
+      if (value || Object.hasOwn(initialMetadata, key)) metadata[key] = value ? Number(value) : null
+    }
+    const references = field("document-references")
+      .value.split("\n")
+      .map((value) => value.trim())
+      .filter(Boolean)
+    if (references.length || Object.hasOwn(initialMetadata, "references"))
+      metadata.references = references
     return {
       path: currentPath,
       revision,
@@ -147,16 +191,19 @@ export function startEditor(api, { demo = false } = {}) {
         .filter(Boolean),
       markdown: markdown.value,
       images: images.map((item) => item.bytes),
+      metadata,
     }
   }
 
   function updatePath() {
     const location = field("current-path")
     const { category, subcategory, slug } = payload()
+    const selected = categoryById(category)
     const path =
       currentPath ??
-      (slugPattern.test(slug) &&
-        ["content", category, subcategory, slug + ".md"].filter(Boolean).join("/"))
+      (selected &&
+        slugPattern.test(slug) &&
+        [selected.path, subcategory, slug + ".md"].filter(Boolean).join("/"))
     location.hidden = !path
     location.textContent = path || ""
   }
@@ -164,19 +211,64 @@ export function startEditor(api, { demo = false } = {}) {
   function populate(data) {
     clearTimeout(draftTimer)
     form.reset()
+    openedNote = data
     currentPath = data?.path ?? null
     revision = data?.revision ?? null
     images = data?.attachments ?? (data?.images ?? []).map((bytes) => ({ bytes }))
     field("title").value = data?.title ?? ""
-    const group = currentPath ? folderPath(currentPath).split("/") : []
-    const root = group[0] ?? data?.category ?? "physical-ai"
+    const root =
+      data?.categoryId ??
+      (currentPath
+        ? [...registryCategories()]
+            .sort((a, b) => b.path.length - a.path.length)
+            .find((item) => currentPath.startsWith(item.path + "/"))?.id
+        : data?.category)
     const category = field("category")
-    category.replaceChildren(...initialOptions)
-    if (!categories.includes(root)) category.append(new Option(names[root] ?? root, root))
-    category.value = root
-    field("subcategory").value = currentPath ? group.slice(1).join("/") : (data?.subcategory ?? "")
+    category.replaceChildren(...editableCategories().map((item) => new Option(item.name, item.id)))
+    if (root) {
+      if (!editableCategories().some((item) => item.id === root))
+        category.append(new Option(categoryName(root), root))
+      category.value = root
+    }
+    const categoryPath = categoryById(root)?.path?.slice("content/".length)
+    const folder = currentPath && folderPath(currentPath)
+    field("subcategory").value =
+      folder && categoryPath && folder.startsWith(categoryPath + "/")
+        ? folder.slice(categoryPath.length + 1)
+        : (data?.subcategory ?? "")
     field("slug").value = data?.slug ?? currentPath?.split("/").at(-1).slice(0, -3) ?? ""
     field("tags").value = data?.tags?.join(", ") ?? ""
+    initialMetadata = data?.metadata ?? {}
+    field("description").value = initialMetadata.description ?? ""
+    field("document-type").value =
+      initialMetadata.type ??
+      (currentPath
+        ? ""
+        : structure?.documentTypes.includes("technical-note")
+          ? "technical-note"
+          : "")
+    field("document-status").value = initialMetadata.status ?? ""
+    field("document-created").value = initialMetadata.created ?? ""
+    field("document-published").value = initialMetadata.published ?? ""
+    field("document-listing").checked = initialMetadata.listing === true
+    field("document-aliases").value = Array.isArray(initialMetadata.aliases)
+      ? initialMetadata.aliases.join(", ")
+      : ""
+    field("document-order").value = initialMetadata.order ?? ""
+    field("document-series").value = initialMetadata.series ?? ""
+    field("document-series-order").value = initialMetadata.seriesOrder ?? ""
+    field("document-references").value = Array.isArray(initialMetadata.references)
+      ? initialMetadata.references.join("\n")
+      : ""
+    field("document-information").textContent = [
+      data?.sourceId && sourceById(data.sourceId)?.name,
+      data?.route,
+      data?.contentId,
+      initialMetadata.created,
+      initialMetadata.modified,
+    ]
+      .filter(Boolean)
+      .join(" · ")
     markdown.value = data?.markdown ?? ""
     const locked = Boolean(currentPath) || images.length > 0
     category.disabled = locked
@@ -185,6 +277,17 @@ export function startEditor(api, { demo = false } = {}) {
     field("editor-heading").textContent = currentPath ? "글 수정" : "새 글 작성"
     field("discard-draft").hidden = !data?.localDraft
     field("remove-images").hidden = images.length === 0
+    field("document-structure").hidden =
+      !manager ||
+      !currentPath ||
+      data?.editable === false ||
+      currentPath.endsWith("/index.md") ||
+      currentPath === "content/about.md"
+    field("document-destination").replaceChildren(
+      ...editableCategories().map((item) => new Option(item.name, item.id)),
+    )
+    if (root) field("document-destination").value = root
+    field("commit").disabled = demo || data?.editable === false
     field("draft-status").textContent = data?.localDraft ? "이 탭의 임시 글을 복원했습니다." : ""
     latest = undefined
     field("conflict").hidden = true
@@ -243,7 +346,8 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   function updateSubcategories() {
-    const base = field("category").value + "/"
+    const selected = categoryById(field("category").value)
+    const base = selected?.path?.slice("content/".length) + "/"
     field("subcategories").replaceChildren(
       ...categoriesByPath
         .filter((value) => value.startsWith(base))
@@ -251,14 +355,112 @@ export function startEditor(api, { demo = false } = {}) {
     )
   }
 
+  function loadStructure(record) {
+    structure = record
+    const replaceOptions = (id, rows, placeholder) => {
+      const select = field(id)
+      const value = select.value
+      select.replaceChildren(
+        ...(!placeholder ? [] : [new Option(placeholder, id === "filter-category" ? "all" : "")]),
+        ...rows.map(({ name, id }) => new Option(name, id)),
+      )
+      if ([...select.options].some((option) => option.value === value)) select.value = value
+    }
+    const typeOptions = record.documentTypes.map((id) => ({ id, name: id }))
+    replaceOptions("category", editableCategories())
+    replaceOptions("document-destination", editableCategories())
+    replaceOptions("bulk-destination", editableCategories())
+    replaceOptions("filter-category", registryCategories(), "전체")
+    replaceOptions("filter-source", record.registry.sources, "전체")
+    replaceOptions("filter-type", typeOptions, "전체")
+    replaceOptions("document-type", typeOptions, "선택")
+    updateSubcategories()
+    renderNotes()
+  }
+
+  function inCategory(entry, id) {
+    const selected = categoryById(id)
+    if (!selected) return false
+    let current = categoryById(entry.categoryId)
+    while (current) {
+      if (current.id === id) return true
+      current = categoryById(current.parentId)
+    }
+    if (entry.categoryId) return false
+    return entry.path?.startsWith(selected.path + "/")
+  }
+
+  function renderCategoryTree() {
+    const tree = field("category-tree")
+    const expanded = new Map(
+      [...tree.querySelectorAll("[data-category-children]")].map((element) => [
+        element.dataset.categoryChildren,
+        element.open,
+      ]),
+    )
+    function children(parentId) {
+      return registryCategories()
+        .filter((item) => item.parentId === parentId)
+        .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+        .map((item) => {
+          const li = document.createElement("li")
+          const button = document.createElement("button")
+          button.type = "button"
+          button.textContent =
+            item.name + " (" + notes.filter((entry) => inCategory(entry, item.id)).length + ")"
+          button.setAttribute("aria-pressed", String(field("filter-category").value === item.id))
+          button.addEventListener("click", () => {
+            field("filter-category").value = item.id
+            renderNotes()
+          })
+          manager?.categoryDragHandlers(button, item)
+          const nested = children(item.id)
+          li.append(button)
+          if (nested.length) {
+            const details = document.createElement("details")
+            const summary = document.createElement("summary")
+            const list = document.createElement("ul")
+            details.dataset.categoryChildren = item.id
+            details.open = expanded.get(item.id) ?? parentId === null
+            summary.textContent = "하위 분류"
+            list.append(...nested)
+            details.append(summary, list)
+            li.append(details)
+          }
+          return li
+        })
+    }
+    tree.replaceChildren(...children(null))
+  }
+
   function renderNotes() {
     const filter = field("filter-category").value
+    const source = field("filter-source").value
+    const type = field("filter-type").value
+    const tag = field("filter-tag").value.trim().toLocaleLowerCase("ko")
+    const order = field("note-order").value
     const list = field("notes")
     list.replaceChildren()
     const matches = notes.filter(
       (entry) =>
-        filter === "all" || entry.category === filter || entry.category.startsWith(filter + "/"),
+        (filter === "all" || inCategory(entry, filter)) &&
+        (!source || entry.sourceId === source) &&
+        (!type || entry.type === type) &&
+        (!tag || entry.tags?.some((value) => value.toLocaleLowerCase("ko") === tag)),
     )
+    if (order === "title") matches.sort((a, b) => a.title.localeCompare(b.title, "ko"))
+    else if (order === "order")
+      matches.sort(
+        (a, b) =>
+          (a.order ?? Infinity) - (b.order ?? Infinity) || a.title.localeCompare(b.title, "ko"),
+      )
+    else if (order === "category")
+      matches.sort(
+        (a, b) =>
+          (categoryById(a.categoryId)?.order ?? Infinity) -
+            (categoryById(b.categoryId)?.order ?? Infinity) || a.title.localeCompare(b.title, "ko"),
+      )
+    else matches.sort((a, b) => String(b[order] ?? "").localeCompare(String(a[order] ?? "")))
     for (const entry of matches) {
       const item = document.createElement("li")
       const button = document.createElement("button")
@@ -268,16 +470,52 @@ export function startEditor(api, { demo = false } = {}) {
       button.dataset.path = entry.path
       if (entry.path === currentPath) button.setAttribute("aria-current", "true")
       title.textContent = entry.title
-      context.textContent = [categoryName(entry.category), entry.modified]
+      context.textContent = [
+        entry.categoryLabel ?? categoryName(entry.category),
+        entry.type,
+        entry.status,
+        entry.modified,
+      ]
         .filter(Boolean)
         .join(" · ")
       button.append(title, context)
+      if (
+        manager &&
+        entry.editable &&
+        entry.revision &&
+        !entry.path.endsWith("/index.md") &&
+        entry.path !== "content/about.md"
+      ) {
+        item.classList.add("with-selection")
+        const select = document.createElement("input")
+        select.type = "checkbox"
+        select.checked = selectedNotes.has(entry.path)
+        select.setAttribute("aria-label", entry.title + " 선택")
+        select.addEventListener("change", () => {
+          if (select.checked && selectedNotes.size >= 25) {
+            select.checked = false
+            say("한 번에 최대 25개 글을 선택할 수 있습니다.", true)
+            return
+          }
+          if (select.checked) selectedNotes.set(entry.path, entry.revision)
+          else selectedNotes.delete(entry.path)
+          updateBulkControls()
+        })
+        item.append(select)
+      }
       item.append(button)
       list.append(item)
     }
     field("list-status").textContent = matches.length
-      ? matches.length + "개 · 최근 수정순"
+      ? matches.length + "개"
       : "표시할 글이 없습니다."
+    renderCategoryTree()
+    updateBulkControls()
+  }
+
+  function updateBulkControls() {
+    field("bulk-controls").hidden = !manager || !selectedNotes.size
+    field("selected-notes").textContent = selectedNotes.size + "개 선택됨"
   }
 
   async function refreshNotes(query = field("query").value.trim()) {
@@ -289,7 +527,9 @@ export function startEditor(api, { demo = false } = {}) {
       if (controller.signal.aborted) return
       notes = results
       if (!query) {
-        const paths = new Set(categories)
+        const paths = new Set(
+          registryCategories().map((item) => item.path.slice("content/".length)),
+        )
         for (const entry of notes) {
           const parts = entry.category.split("/")
           for (let count = 1; count <= parts.length; count++) {
@@ -297,13 +537,6 @@ export function startEditor(api, { demo = false } = {}) {
           }
         }
         categoriesByPath = [...paths].sort()
-        const dropdown = field("filter-category")
-        const selected = dropdown.value
-        dropdown.replaceChildren(
-          new Option("전체", "all"),
-          ...categoriesByPath.map((category) => new Option(categoryName(category), category)),
-        )
-        if (paths.has(selected)) dropdown.value = selected
         updateSubcategories()
       }
       renderNotes()
@@ -472,7 +705,13 @@ export function startEditor(api, { demo = false } = {}) {
       dirty = false
       say("운영 발행 검토를 요청했습니다.")
     } else {
-      populate({ ...data, path: result.path, revision: result.revision, images: [] })
+      populate({
+        ...data,
+        path: result.path,
+        revision: result.revision,
+        route: result.route,
+        images: [],
+      })
       try {
         sessionStorage.removeItem(draftKey(previousPath))
         sessionStorage.removeItem(activeKey)
@@ -489,6 +728,7 @@ export function startEditor(api, { demo = false } = {}) {
     for (const id of ["review-link", "actions-link", "deployment-link", "published-link"])
       field(id).hidden = true
     void checkPublication()
+    if (manager) await manager.load()
     await refreshNotes()
   }
 
@@ -509,6 +749,8 @@ export function startEditor(api, { demo = false } = {}) {
       if (!session.authorized) return
       lastPublication = storageRead(publicationKey) ?? storageRead("pachylab-editor-publication-v1")
     }
+    if (manager) await manager.load()
+    else loadStructure(await api("registry"))
     field("workspace").hidden = false
     setView(matchMedia("(max-width: 760px)").matches ? "edit" : "split")
     const active = storageRead(activeKey)
@@ -554,6 +796,53 @@ export function startEditor(api, { demo = false } = {}) {
     searchTimer = setTimeout(refreshNotes, 320)
   })
   field("filter-category").addEventListener("change", renderNotes)
+  field("filter-source").addEventListener("change", renderNotes)
+  field("filter-type").addEventListener("change", renderNotes)
+  field("note-order").addEventListener("change", renderNotes)
+  field("filter-tag").addEventListener("input", renderNotes)
+  field("insert-template").addEventListener("click", () => {
+    const template = structure?.researchTemplates[field("document-type").value]
+    if (!template) return say("먼저 문서 유형을 선택하세요.", true)
+    if (!field("title").value) field("title").value = template.title
+    markdown.setRangeText(template.body, markdown.selectionStart, markdown.selectionEnd, "end")
+    markChanged()
+    markdown.focus()
+  })
+  async function moveOrDelete(action) {
+    if (!manager || !currentPath || !openedNote?.revision || !canLeave()) return
+    const result = await manager.apply(action, {
+      path: currentPath,
+      revision: openedNote.revision,
+      categoryId: field("document-destination").value,
+    })
+    if (!result || result.review) return
+    if (action === "move") populate(await api("note", { query: { path: currentPath } }))
+    else populate()
+    await refreshNotes()
+  }
+  field("document-move").addEventListener("click", () => void run(() => moveOrDelete("move")))
+  field("document-delete").addEventListener("click", () => void run(() => moveOrDelete("delete")))
+  field("bulk-clear").addEventListener("click", () => {
+    selectedNotes.clear()
+    renderNotes()
+  })
+  field("bulk-move").addEventListener(
+    "click",
+    () =>
+      void run(async () => {
+        if (!manager || !selectedNotes.size || !canLeave()) return
+        const result = await manager.apply("move", {
+          documents: [...selectedNotes].map(([path, revision]) => ({ path, revision })),
+          categoryId: field("bulk-destination").value,
+        })
+        if (!result) return
+        const currentMoved = currentPath && selectedNotes.has(currentPath)
+        selectedNotes.clear()
+        if (currentMoved && !result.review)
+          populate(await api("note", { query: { path: currentPath } }))
+        await refreshNotes()
+      }),
+  )
   field("category").addEventListener("change", updateSubcategories)
   field("new-note").addEventListener("click", () => {
     if (working) return
@@ -581,7 +870,7 @@ export function startEditor(api, { demo = false } = {}) {
     }),
   )
   for (const input of form.querySelectorAll(
-    "#title, #category, #subcategory, #slug, #tags, #markdown",
+    "#title, #category, #subcategory, #slug, #tags, #description, #document-type, #document-status, #document-created, #document-published, #document-listing, #document-aliases, #document-order, #document-series, #document-series-order, #document-references, #markdown",
   )) {
     input.addEventListener("input", markChanged)
   }

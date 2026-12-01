@@ -1,25 +1,40 @@
 import { createHash } from "node:crypto"
-import matter from "gray-matter"
-import { dump, JSON_SCHEMA, load } from "js-yaml"
+import { dump, JSON_SCHEMA } from "js-yaml"
 import { visit } from "unist-util-visit"
+import { formatContentMarkdown } from "../content-format.mjs"
 import { parser, renderMarkdown } from "./markdown.mjs"
 
 import { CmsError, safeSha } from "./cms-error.mjs"
-import { gitRoot as prefix, previewTarget } from "./targets.mjs"
-import { requestReview } from "./review.mjs"
+import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
+import { readRegistry } from "./registry-state.mjs"
+import { previewTarget } from "./targets.mjs"
+import { editableMetadata, legacyDocumentId } from "../content/metadata.mjs"
+import { readContentMarkdown } from "../content/frontmatter.mjs"
+import {
+  categoryForFile,
+  isCategoryVisible,
+  publicationPath,
+  registry as defaultRegistry,
+  sourceForFile,
+} from "../content/registry.mjs"
 
 export { CmsError } from "./cms-error.mjs"
 export { repositoryId } from "./targets.mjs"
 
 export const maxInput = 4_200_000
-const categories = new Set(["physical-ai", "wiki", "journal"])
 const ignored = new Set(["private", "templates", "meta", "_drafts", "media"])
 const component = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u
 const slug = /^(?!index$)[a-z0-9]+(?:-[a-z0-9]+)*$/
 const maxMarkdown = 250_000
 const maxAssets = 2_900_000
 const maxImage = 2_000_000
-const parseOptions = { engines: { yaml: (source) => load(source, { schema: JSON_SCHEMA }) } }
+
+export async function prepareNoteFile(source) {
+  const formatted = await formatContentMarkdown(source)
+  if (Buffer.byteLength(formatted) > maxMarkdown)
+    throw new CmsError(413, "메타데이터를 포함한 Markdown은 250 KB까지 저장할 수 있습니다.")
+  return formatted
+}
 
 export function github(token, request = fetch) {
   return async (path, method = "GET", data) => {
@@ -58,13 +73,24 @@ export function validNote(name) {
   )
 }
 
-function notePath(input) {
+export function requireWritableSource(registry, path) {
+  const source = sourceForFile(registry, path)
+  if (!source?.enabled || !source.publish || source.access !== "edit") {
+    throw new CmsError(403, "유효한 공개·편집 가능 콘텐츠 소스를 선택하세요.")
+  }
+  return source
+}
+
+export function notePath(input, registry) {
   if (input.path) {
-    if (!validNote(input.path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
+    if (!validNote(input.path) || !sourceForFile(registry, input.path)?.enabled)
+      throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
     return input.path
   }
+  const category = registry.categories.find((item) => item.id === input.category)
   if (
-    !categories.has(input.category) ||
+    !category ||
+    !isCategoryVisible(registry, category) ||
     typeof input.slug !== "string" ||
     input.slug.length > 80 ||
     !slug.test(input.slug)
@@ -79,7 +105,11 @@ function notePath(input) {
   if (folders.length > 5 || folders.some((part) => !slug.test(part) || ignored.has(part))) {
     throw new CmsError(400, "하위 카테고리에 영문 소문자, 숫자, 하이픈을 사용하세요.")
   }
-  return ["content", input.category, ...folders, input.slug + ".md"].join("/")
+  const path = [category.path, ...folders, input.slug + ".md"].join("/")
+  if (!validNote(path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
+  if (requireWritableSource(registry, path).id !== category.sourceId)
+    throw new CmsError(400, "카테고리 저장 경로가 지정된 소스 안에 있어야 합니다.")
+  return path
 }
 
 function markdownBody(value, publishing = false) {
@@ -193,8 +223,10 @@ function images(input, file) {
   return [...assets.values()]
 }
 
-export function attachment(input) {
-  const result = image(input.bytes, notePath(input))
+export function attachment(input, registry = defaultRegistry) {
+  const path = notePath(input, registry)
+  requireWritableSource(registry, path)
+  const result = image(input.bytes, path)
   return { relative: result.relative, size: result.size }
 }
 
@@ -215,38 +247,95 @@ export function postUrl(file) {
   return "/blog/" + parts.map(slugPart).join("/") + (folder ? "/" : "")
 }
 
+export function publicNoteUrl(registry, path, metadata = {}) {
+  const projected = publicationPath(registry, path, metadata)
+  return postUrl("content/" + projected)
+}
+
+export function publicNoteAliases(registry, path, data) {
+  const source = data.aliases ?? data.alias ?? []
+  const aliases = (Array.isArray(source) ? source : String(source).split(","))
+    .map((alias) => String(alias).trim().replace(/^\//, ""))
+    .filter(Boolean)
+    .map((alias) => "/blog/" + alias.replace(/\/index$/, "/"))
+  const original = publicNoteUrl(registry, path)
+  if (data.permalink && original !== publicNoteUrl(registry, path, data)) aliases.push(original)
+  return [...new Set(aliases)]
+}
+
+export function routeKey(route) {
+  let decoded = route
+  try {
+    decoded = decodeURIComponent(route)
+  } catch {
+    // Legacy paths can contain an unescaped percent sign.
+  }
+  return decoded.normalize("NFC").toLowerCase().replace(/\/$/, "")
+}
+
+export async function assertNoteRoutes(store, snapshot, path, routes) {
+  const keys = routes.map(routeKey)
+  if (new Set(keys).size !== keys.length)
+    throw new CmsError(409, "글의 공개 경로와 이전 경로가 겹칩니다.")
+  const entries = [...snapshot.entries.values()].filter((entry) => {
+    if (!isRegularFile(entry) || entry.path === path || !validNote(entry.path)) return false
+    const source = sourceForFile(snapshot.registry, entry.path)
+    return source?.enabled && source.publish
+  })
+  for (let index = 0; index < entries.length; index += 8) {
+    await Promise.all(
+      entries.slice(index, index + 8).map(async (entry) => {
+        const { data } = await readNote(store, entry, { includeDrafts: true })
+        if (data.draft === true || data.draft === "true") return
+        const existing = [
+          publicNoteUrl(snapshot.registry, entry.path, data),
+          ...publicNoteAliases(snapshot.registry, entry.path, data),
+        ]
+        if (existing.some((route) => keys.includes(routeKey(route))))
+          throw new CmsError(409, "다른 문서가 사용하는 공개 경로입니다. " + entry.path)
+      }),
+    )
+  }
+}
+
 const fallbackTitle = (file) => {
   const parts = file.slice(0, -3).split("/")
   return parts.at(-1) === "index" ? parts.at(-2) : parts.at(-1)
 }
 
-async function snapshot(api, target) {
-  const reference = await api(prefix + "/git/ref/heads/" + target.branch)
-  const head = safeSha(reference.object?.sha)
-  const commit = await api(prefix + "/git/commits/" + head)
-  const tree = safeSha(commit.tree?.sha)
-  const { tree: entries, truncated } = await api(prefix + "/git/trees/" + tree + "?recursive=1")
-  if (truncated || !Array.isArray(entries))
-    throw new CmsError(503, "저장소 목록 전체를 읽을 수 없습니다.")
-  return { head, tree, entries: new Map(entries.map((entry) => [entry.path, entry])) }
-}
-
-function regular(entry) {
-  return entry && entry.type === "blob" && entry.mode === "100644"
-}
-
-async function read(api, entry) {
-  if (!regular(entry)) throw new CmsError(404, "Markdown 글을 찾을 수 없습니다.")
+export async function readNote(store, entry, { includeDrafts = false } = {}) {
+  if (!isRegularFile(entry)) throw new CmsError(404, "Markdown 글을 찾을 수 없습니다.")
   if (entry.size > maxMarkdown)
     throw new CmsError(413, "온라인 편집기에서 열 수 있는 글 크기를 초과했습니다.")
-  const sha = safeSha(entry.sha)
-  const blob = await api(prefix + "/git/blobs/" + sha)
-  if (blob.encoding !== "base64") throw new CmsError(422, "Markdown 형식을 읽을 수 없습니다.")
-  const raw = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(blob.content, "base64"))
-  const data = matter(raw, parseOptions)
-  if (data.data.draft === true)
+  const { revision, text } = await store.readBlob(entry)
+  let data
+  try {
+    data = readContentMarkdown(text)
+  } catch {
+    throw new CmsError(422, "Markdown의 YAML 메타데이터를 읽을 수 없습니다.")
+  }
+  if (!includeDrafts && (data.data.draft === true || data.data.draft === "true"))
     throw new CmsError(404, "공개 준비 중인 Markdown 글을 찾을 수 없습니다.")
-  return { ...data, revision: sha }
+  return { ...data, revision }
+}
+
+function noteDetails(registry, path, data) {
+  const source = sourceForFile(registry, path)
+  const category = categoryForFile(registry, path, data.categoryId)
+  return {
+    categoryId: category?.id ?? null,
+    categoryLabel: category?.name,
+    sourceId: source?.id ?? null,
+    editable: source?.enabled === true && source.publish === true && source.access === "edit",
+    route: publicNoteUrl(registry, path, data),
+    contentId: data.contentId ?? legacyDocumentId(path),
+    type: data.type,
+    status: data.status,
+    order: data.order,
+    tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+    created: data.created,
+    published: data.published,
+  }
 }
 
 function noteDate(meta) {
@@ -260,9 +349,16 @@ function noteDate(meta) {
 
 export async function listNotes(api, query = "", target = previewTarget) {
   const search = query.trim().toLocaleLowerCase("ko").slice(0, 160)
-  const { entries } = await snapshot(api, target)
+  const store = createGitContentStore(api, target)
+  const { entries, registry } = await readRegistry(store)
   const files = [...entries.values()]
-    .filter((entry) => regular(entry) && validNote(entry.path) && entry.size <= maxMarkdown)
+    .filter(
+      (entry) =>
+        isRegularFile(entry) &&
+        validNote(entry.path) &&
+        entry.size <= maxMarkdown &&
+        sourceForFile(registry, entry.path)?.enabled,
+    )
     .sort((a, b) => a.path.localeCompare(b.path))
   const notes = []
   for (let index = 0; index < files.length; index += 8) {
@@ -271,14 +367,21 @@ export async function listNotes(api, query = "", target = previewTarget) {
         const path = entry.path
         const category = path.split("/").slice(1, -1).join("/")
         try {
-          const { data, content } = await read(api, entry)
+          const { data, content, revision } = await readNote(store, entry)
           const title = String(data.title ?? fallbackTitle(path))
           if (
             search &&
             ![title, path, content].some((value) => value.toLocaleLowerCase("ko").includes(search))
           )
             return null
-          return { path, title, category, modified: noteDate(data) }
+          return {
+            path,
+            title,
+            category,
+            revision,
+            modified: noteDate(data),
+            ...noteDetails(registry, path, data),
+          }
         } catch (error) {
           if (error instanceof CmsError && error.status === 404) return null
           throw error
@@ -294,56 +397,61 @@ export async function listNotes(api, query = "", target = previewTarget) {
 
 export async function openNote(api, path, target = previewTarget) {
   if (!validNote(path)) throw new CmsError(400, "편집 가능한 Markdown 경로를 선택하세요.")
-  const { entries } = await snapshot(api, target)
-  const note = await read(api, entries.get(path))
+  const store = createGitContentStore(api, target)
+  const { entries, registry } = await readRegistry(store)
+  if (!sourceForFile(registry, path)?.enabled)
+    throw new CmsError(404, "등록된 콘텐츠 소스에서 글을 찾을 수 없습니다.")
+  const note = await readNote(store, entries.get(path))
   return {
     path,
     title: String(note.data.title ?? fallbackTitle(path)),
-    tags: Array.isArray(note.data.tags) ? note.data.tags.map(String) : [],
     markdown: note.content,
     revision: note.revision,
+    ...noteDetails(registry, path, note.data),
+    metadata: Object.fromEntries(
+      [
+        "description",
+        "type",
+        "status",
+        "created",
+        "modified",
+        "published",
+        "listing",
+        "aliases",
+        "order",
+        "series",
+        "seriesOrder",
+        "references",
+      ]
+        .filter((key) => Object.hasOwn(note.data, key))
+        .map((key) => [key, note.data[key]]),
+    ),
   }
 }
 
-export async function preview(input, target = previewTarget) {
+export async function preview(input, target = previewTarget, registry = defaultRegistry) {
   const body = markdownBody(input.markdown)
   let path
   if (input.path || input.images?.length) {
-    path = notePath(input)
+    path = notePath(input, registry)
   } else {
     try {
-      path = notePath(input)
+      path = notePath(input, registry)
     } catch {
       // An unfinished title or slug can still be previewed.
-      path =
-        "content/" +
-        (categories.has(input.category) ? input.category : "physical-ai") +
-        "/preview.md"
+      const category = registry.categories.find((item) => item.id === input.category)
+      path = category ? category.path + "/preview.md" : "content/preview.md"
     }
   }
   const attachments = new Map(images(input, path).map((item) => [item.relative, item]))
   return renderMarkdown(body, {
-    base: postUrl(path),
+    base: publicNoteUrl(registry, path),
     attachments,
     imageOrigin: target.mode === "production" ? target.blogOrigin : undefined,
   })
 }
 
-async function createBlob(api, content, encoding = "base64") {
-  return safeSha((await api(prefix + "/git/blobs", "POST", { content, encoding })).sha)
-}
-
-function safeTreeParents(file, entries) {
-  const pieces = file.split("/")
-  for (let length = 1; length < pieces.length; length++) {
-    const entry = entries.get(pieces.slice(0, length).join("/"))
-    if (entry && entry.type !== "tree")
-      throw new CmsError(409, "대상 경로에 일반 폴더가 아닌 항목이 있습니다.")
-  }
-}
-
 export async function publish(api, input, now = Date.now(), target = previewTarget) {
-  const path = notePath(input)
   const body = markdownBody(input.markdown, true)
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
     throw new CmsError(400, "제목은 1~160자로 입력하세요.")
@@ -369,17 +477,17 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   visit(parser.parse(body), "image", (node) => {
     references.add(node.url)
   })
+  const store = createGitContentStore(api, target)
+  await store.ensureWritable()
+  const snapshot = await readRegistry(store)
+  const { entries, head, registry } = snapshot
+  const path = notePath(input, registry)
+  requireWritableSource(registry, path)
   const assets = images(input, path).filter((asset) => references.has(asset.relative))
-  if (target.mode === "production") {
-    const live = await api(prefix + "/branches/" + target.branch)
-    if (live.protected !== true)
-      throw new CmsError(403, "운영 브랜치의 보호 규칙을 먼저 적용하세요.")
-  }
-  const { head, tree, entries } = await snapshot(api, target)
-  safeTreeParents(path, entries)
+  assertTreeParents(path, entries)
   const entry = entries.get(path)
   if (input.path && !entry) throw new CmsError(404, "편집할 기존 문서를 찾을 수 없습니다.")
-  if (entry && !regular(entry))
+  if (entry && !isRegularFile(entry))
     throw new CmsError(409, "기존 경로를 일반 Markdown 파일과 충돌 없이 저장할 수 없습니다.")
   const expectedRevision = input.revision == null ? null : safeSha(input.revision)
   if ((entry?.sha ?? null) !== expectedRevision) {
@@ -388,54 +496,62 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
       "GitHub에 더 최신 글이 있습니다. 현재 내용을 보관한 뒤 최신 글을 다시 열어 주세요.",
     )
   }
-  const previous = entry && (await read(api, entry))
+  const previous = entry && (await readNote(store, entry))
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(now)
-  const data = {
-    ...previous?.data,
-    title: input.title.trim(),
-    tags: [...new Set(input.tags.map((tag) => tag.trim()))],
-    created: previous?.data.created ?? today,
-    modified: today,
+  let data
+  try {
+    const newId =
+      "doc-" +
+      createHash("sha256")
+        .update(head + "\0" + path)
+        .digest("hex")
+        .slice(0, 40)
+    data = editableMetadata(previous?.data ?? { contentId: newId }, input, {
+      isNew: !previous,
+      date: today,
+      file: path,
+    })
+  } catch (error) {
+    throw new CmsError(400, error.message)
   }
-  const raw =
+  if (!previous && input.category) data.categoryId = input.category
+  const route = publicNoteUrl(registry, path, data)
+  const aliases = publicNoteAliases(registry, path, data)
+  const previousAliases = previous ? publicNoteAliases(registry, path, previous.data) : []
+  if (previousAliases.some((alias) => !aliases.includes(alias)))
+    throw new CmsError(409, "기존 공개 별칭은 삭제할 수 없습니다.")
+  if (!previous || aliases.length !== previousAliases.length) {
+    const routes = [route, ...aliases]
+    for (const category of registry.categories) {
+      if (
+        routes.some((value) => routeKey(value) === routeKey("/blog/" + category.urlPath)) &&
+        path !== category.path + "/index.md"
+      )
+        throw new CmsError(409, "등록된 카테고리가 사용하는 공개 경로입니다.")
+    }
+    await assertNoteRoutes(store, snapshot, path, routes)
+  }
+  const raw = await prepareNoteFile(
     "---\n" +
-    dump(data, { schema: JSON_SCHEMA }) +
-    "---\n" +
-    (body.endsWith("\n") ? body : body + "\n")
+      dump(data, { schema: JSON_SCHEMA }) +
+      "---\n" +
+      (body.endsWith("\n") ? body : body + "\n"),
+  )
   const files = []
   for (const asset of assets) {
-    safeTreeParents(asset.path, entries)
+    assertTreeParents(asset.path, entries)
     const current = entries.get(asset.path)
-    if (current && !regular(current)) throw new CmsError(409, "이미지 경로에 다른 항목이 있습니다.")
-    const sha = await createBlob(api, asset.bytes)
+    if (current && !isRegularFile(current))
+      throw new CmsError(409, "이미지 경로에 다른 항목이 있습니다.")
+    const sha = await store.createBlob(asset.bytes)
     if (current && current.sha !== sha) throw new CmsError(409, "이미지 버전이 일치하지 않습니다.")
     if (!current) files.push({ path: asset.path, mode: "100644", type: "blob", sha })
   }
-  const revision = await createBlob(api, Buffer.from(raw).toString("base64"))
+  const revision = await store.createBlob(Buffer.from(raw).toString("base64"))
   if (revision !== expectedRevision)
     files.push({ path, mode: "100644", type: "blob", sha: revision })
-  if (files.length === 0)
-    return { sha: head, revision, path, route: postUrl(path), unchanged: true }
-  const newTree = safeSha(
-    (await api(prefix + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
-  )
-  const change = {
-    message: "Publish " + path.slice("content/".length),
-    tree: newTree,
-    parents: [head],
-  }
-  const record = { revision, path, route: postUrl(path), unchanged: false }
-  if (target.mode === "production") {
-    return { ...record, ...(await requestReview(api, target, change)) }
-  }
-  const commit = safeSha((await api(prefix + "/git/commits", "POST", change)).sha)
-  try {
-    await api(prefix + "/git/refs/heads/" + target.branch, "PATCH", { sha: commit, force: false })
-  } catch (error) {
-    if ([409, 422].includes(error.status)) {
-      throw new CmsError(409, "저장 중 브랜치가 업데이트됐습니다. 글을 보관한 뒤 다시 시도하세요.")
-    }
-    throw error
-  }
-  return { ...record, sha: commit }
+  if (files.length === 0) return { sha: head, revision, path, route, unchanged: true }
+  const saved = await store.commit(snapshot, files, "Publish " + path.slice("content/".length))
+  const record = { revision, path, route, unchanged: false }
+  return { ...record, ...saved }
 }

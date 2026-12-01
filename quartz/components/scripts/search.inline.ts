@@ -9,6 +9,7 @@ interface Item {
   title: string
   content: string
   tags: string[]
+  keywords?: string
   [key: string]: any
 }
 
@@ -77,6 +78,10 @@ let index = new FlexSearch.Document<Item>({
       },
       {
         field: "tags",
+        tokenize: "forward",
+      },
+      {
+        field: "keywords",
         tokenize: "forward",
       },
     ],
@@ -377,8 +382,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     removeAllChildren(results)
     if (finalResults.length === 0) {
       results.innerHTML = `<a class="result-card no-match">
-          <h3>No results.</h3>
-          <p>Try another search term?</p>
+          <h3>검색 결과가 없습니다.</h3>
+          <p>다른 검색어를 입력해 보세요.</p>
       </a>`
     } else {
       results.append(...finalResults.map(resultToHTML))
@@ -453,7 +458,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
           query: query,
           // return at least 10000 documents, so it is enough to filter them by tag (implemented in flexsearch)
           limit: Math.max(numSearchResults, 10000),
-          index: ["title", "content"],
+          index: ["title", "content", "keywords"],
           tag: { tags: tag },
         })
         for (let searchResult of searchResults) {
@@ -474,7 +479,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       searchResults = await index.searchAsync({
         query: currentSearchTerm,
         limit: numSearchResults,
-        index: ["title", "content"],
+        index: ["title", "content", "keywords"],
       })
     }
 
@@ -487,6 +492,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     const allIds: Set<number> = new Set([
       ...getByField("title"),
       ...getByField("content"),
+      ...getByField("keywords"),
       ...getByField("tags"),
     ])
     const finalResults = [...allIds].map((id) => formatForDisplay(currentSearchTerm, id))
@@ -500,7 +506,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   searchBar.addEventListener("input", onType)
   window.addCleanup(() => searchBar.removeEventListener("input", onType))
 
-  registerEscapeHandler(container, hideSearch)
+  registerEscapeHandler(container, () => {
+    if (container.classList.contains("active")) hideSearch()
+  })
   await fillDocument(data)
 }
 
@@ -522,6 +530,7 @@ async function fillDocument(data: ContentIndex) {
         title: fileData.title,
         content: fileData.content,
         tags: fileData.tags,
+        keywords: fileData.keywords ?? "",
       }),
     )
   }

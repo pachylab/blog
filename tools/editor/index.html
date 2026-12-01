@@ -40,11 +40,7 @@
           <div class="fields">
             <label
               >카테고리
-              <select id="category">
-                <option value="physical-ai">Physical AI</option>
-                <option value="journal">Journal</option>
-                <option value="wiki">Wiki</option>
-              </select>
+              <select id="category" required></select>
             </label>
             <label
               >URL 이름
@@ -57,6 +53,52 @@
             /></label>
             <label>태그 <input id="tags" placeholder="robotics, 제어" /></label>
           </div>
+          <p id="location" hidden></p>
+          <div class="fields">
+            <label
+              >문서 유형
+              <select id="type"></select
+            ></label>
+            <label
+              >검토 상태
+              <select id="review-status">
+                <option value="">미지정</option>
+                <option value="working">작업 중</option>
+                <option value="reviewed">검토 완료</option>
+                <option value="maintained">유지 관리</option>
+              </select></label
+            >
+            <label>발행일 <input id="published" type="date" /></label>
+          </div>
+          <label>설명 <input id="description" maxlength="160" /></label>
+          <button type="button" id="apply-template">본문에 유형별 서식 적용</button>
+          <details>
+            <summary>추가 메타데이터</summary>
+            <div class="fields">
+              <label>시리즈 <input id="series" maxlength="120" /></label>
+              <label>시리즈 순서 <input id="seriesOrder" type="number" min="0" /></label>
+              <label>표시 순서 <input id="order" type="number" min="0" /></label>
+              <label>생성일 <input id="created" type="date" /></label>
+              <label>별칭 (줄마다 하나) <textarea id="aliases" rows="2"></textarea></label>
+              <label>참고문헌 (줄마다 하나) <textarea id="references" rows="2"></textarea></label>
+              <label
+                >초안
+                <select id="draft">
+                  <option value="">기본값</option>
+                  <option value="true">예</option>
+                  <option value="false">아니요</option>
+                </select></label
+              >
+              <label
+                >목록 표시
+                <select id="listing">
+                  <option value="">기본값</option>
+                  <option value="true">예</option>
+                  <option value="false">아니요</option>
+                </select></label
+              >
+            </div>
+          </details>
           <div class="panes">
             <label>Markdown <textarea id="markdown" rows="18"></textarea></label>
             <div class="preview">

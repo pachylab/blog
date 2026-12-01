@@ -11,6 +11,9 @@ import {
   preview,
   publish,
 } from "../tools/web/content.mjs"
+import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
+import { createGitContentStore } from "../tools/web/git-content-store.mjs"
+import { readRegistry } from "../tools/web/registry-state.mjs"
 import {
   authorizedSession,
   cookie,
@@ -121,6 +124,8 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       }
       if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
       const api = github(session.token, request)
+      if (req.method === "GET" && action === "registry")
+        return respond(res, 200, await getStructure(api, target))
       if (req.method === "GET" && action === "notes")
         return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? "", target))
       if (req.method === "GET" && action === "note")
@@ -134,13 +139,30 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
             Object.fromEntries(url.searchParams),
             target.mode === "preview" ? { ...target, blogOrigin: config.origin } : target,
             request,
+            async (path) => (await openNote(api, path, target)).route,
           ),
         )
       }
-      if (req.method === "POST" && action === "attach")
-        return respond(res, 200, attachment(await json(req)))
-      if (req.method === "POST" && action === "preview")
-        return respond(res, 200, await preview(await json(req), target))
+      if (req.method === "POST" && ["attach", "preview"].includes(action)) {
+        const input = await json(req)
+        const { registry } = await readRegistry(createGitContentStore(api, target))
+        return respond(
+          res,
+          200,
+          action === "attach"
+            ? attachment(input, registry)
+            : await preview(input, target, registry),
+        )
+      }
+      if (req.method === "POST" && ["registry", "move", "delete"].includes(action)) {
+        const input = await json(req)
+        await verifyWriter(api, session, config)
+        const result =
+          action === "registry"
+            ? await changeStructure(api, input, target)
+            : await changeDocument(api, input, target, action)
+        return respond(res, 200, result)
+      }
       if (req.method === "POST" && action === "publish") {
         const input = await json(req)
         await verifyWriter(api, session, config)

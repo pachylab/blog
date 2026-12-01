@@ -1,7 +1,6 @@
-import matter from "gray-matter"
+import { readContentMarkdown } from "../../../tools/content/frontmatter.mjs"
 import remarkFrontmatter from "remark-frontmatter"
 import { QuartzTransformerPlugin } from "../types"
-import yaml from "js-yaml"
 import toml from "toml"
 import { FilePath, FullSlug, getFileExtension, slugifyFilePath, slugTag } from "../../util/path"
 import { QuartzPluginData } from "../vfile"
@@ -80,12 +79,9 @@ export const FrontMatter: QuartzTransformerPlugin<Partial<Options>> = (userOpts)
         () => {
           return (tree, file) => {
             const fileData = Buffer.from(file.value as Uint8Array)
-            const { data } = matter(fileData, {
+            const { data } = readContentMarkdown(fileData, {
               ...opts,
-              engines: {
-                yaml: (s) => yaml.load(s, { schema: yaml.JSON_SCHEMA }) as object,
-                toml: (s) => toml.parse(s) as object,
-              },
+              parse: opts.language === "toml" ? toml.parse : undefined,
             })
 
             if (data.title != null && data.title.toString() !== "") {

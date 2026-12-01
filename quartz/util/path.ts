@@ -92,8 +92,24 @@ export function simplifySlug(fp: FullSlug): SimpleSlug {
   return (res.length === 0 ? "/" : res) as SimpleSlug
 }
 
+function splitLinkQuery(link: string): [link: string, query: string] {
+  const start = link.indexOf("?")
+  const fragment = link.indexOf("#")
+  if (start < 0 || (fragment >= 0 && fragment < start)) return [link, ""]
+  if (fragment < 0) return [link.slice(0, start), link.slice(start)]
+  return [link.slice(0, start) + link.slice(fragment), link.slice(start, fragment)]
+}
+
+function withLinkQuery(link: string, query: string): RelativeURL {
+  const fragment = link.indexOf("#")
+  return (
+    fragment < 0 ? link + query : link.slice(0, fragment) + query + link.slice(fragment)
+  ) as RelativeURL
+}
+
 export function transformInternalLink(link: string): RelativeURL {
-  let [fplike, anchor] = splitAnchor(decodeURI(link))
+  const [reference, query] = splitLinkQuery(link)
+  let [fplike, anchor] = splitAnchor(decodeURI(reference))
 
   const folderPath = isFolderPath(fplike)
   let segments = fplike.split("/").filter((x) => x.length > 0)
@@ -104,7 +120,7 @@ export function transformInternalLink(link: string): RelativeURL {
   const simpleSlug = simplifySlug(slugifyFilePath(fp as FilePath))
   const joined = joinSegments(stripSlashes(prefix), stripSlashes(simpleSlug))
   const trail = folderPath ? "/" : ""
-  const res = (_addRelativeToStart(joined) + trail + anchor) as RelativeURL
+  const res = (_addRelativeToStart(joined) + trail + query + anchor) as RelativeURL
   return res
 }
 
@@ -112,7 +128,7 @@ export function transformInternalLink(link: string): RelativeURL {
 // https://github.com/natemoo-re/micromorph/blob/main/src/utils.ts#L5
 const _rebaseHtmlElement = (el: Element, attr: string, newBase: string | URL) => {
   const rebased = new URL(el.getAttribute(attr)!, newBase)
-  el.setAttribute(attr, rebased.pathname + rebased.hash)
+  el.setAttribute(attr, rebased.pathname + rebased.search + rebased.hash)
 }
 export function normalizeRelativeURLs(el: Element | Document, destination: string | URL) {
   el.querySelectorAll('[href=""], [href^="./"], [href^="../"]').forEach((item) =>
@@ -227,11 +243,11 @@ export interface TransformOptions {
 }
 
 export function transformLink(src: FullSlug, target: string, opts: TransformOptions): RelativeURL {
-  let targetSlug = transformInternalLink(target)
-
+  const targetLink = transformInternalLink(target)
   if (opts.strategy === "relative") {
-    return targetSlug as RelativeURL
+    return targetLink
   } else {
+    const [targetSlug, query] = splitLinkQuery(targetLink)
     const folderTail = isFolderPath(targetSlug) ? "/" : ""
     const canonicalSlug = stripSlashes(targetSlug.slice(".".length))
     let [targetCanonical, targetAnchor] = splitAnchor(canonicalSlug)
@@ -247,12 +263,12 @@ export function transformLink(src: FullSlug, target: string, opts: TransformOpti
       // only match, just use it
       if (matchingFileNames.length === 1) {
         const targetSlug = matchingFileNames[0]
-        return (resolveRelative(src, targetSlug) + targetAnchor) as RelativeURL
+        return withLinkQuery(resolveRelative(src, targetSlug) + targetAnchor, query)
       }
     }
 
     // if it's not unique, then it's the absolute path from the vault root
-    return (joinSegments(pathToRoot(src), canonicalSlug) + folderTail) as RelativeURL
+    return withLinkQuery(joinSegments(pathToRoot(src), canonicalSlug) + folderTail, query)
   }
 }
 

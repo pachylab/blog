@@ -10,6 +10,7 @@ import { classNames } from "../util/lang"
 
 interface Options {
   title?: string
+  heading?: "h2" | "h3"
   empty?: string
   limit: number
   linkToMore: SimpleSlug | false
@@ -32,11 +33,12 @@ export default ((userOpts?: Partial<Options>) => {
     cfg,
   }: QuartzComponentProps) => {
     const opts = { ...defaultOptions(cfg), ...userOpts }
+    const Heading = opts.heading ?? "h3"
     const pages = allFiles.filter(opts.filter).sort(opts.sort)
     const remaining = Math.max(0, pages.length - opts.limit)
     return (
       <div class={classNames(displayClass, "recent-notes")}>
-        <h3>{opts.title ?? i18n(cfg.locale).components.recentNotes.title}</h3>
+        <Heading>{opts.title ?? i18n(cfg.locale).components.recentNotes.title}</Heading>
         {!pages.length && opts.empty && <p>{opts.empty}</p>}
         <ul class="recent-ul">
           {pages.slice(0, opts.limit).map((page) => {

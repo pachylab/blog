@@ -35,7 +35,7 @@ export async function verifyDemo(page, origin, evidence, { mobile = false } = {}
 
   if (!mobile) {
     await page.locator("#query").fill("이동 평균")
-    await page.getByText("1개 · 최근 수정순", { exact: true }).waitFor()
+    await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
     await page.locator("#query").fill("")
     await page.getByRole("button", { name: "새 글", exact: true }).click()
     await page.locator("#title").fill("체험용 글")

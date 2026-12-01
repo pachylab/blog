@@ -1,5 +1,11 @@
+import { documentTypes, researchTemplates } from "../content/metadata.mjs"
+import { registry } from "../content/registry.mjs"
+
 export function renderAdminPage({ demo = false, production = false } = {}) {
   const blog = production ? "https://pachylab.github.io/blog/" : "/blog/"
+  const demoConfig = demo
+    ? JSON.stringify({ registry, documentTypes, researchTemplates }).replaceAll("<", "\\u003c")
+    : ""
   return `<!doctype html>
 <html lang="ko">
   <head>
@@ -15,6 +21,7 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
     <title>Pachylab ${demo ? "편집기 체험" : "글 편집기"}</title>
     <link rel="stylesheet" href="/admin/admin.css" />
     <script src="/admin/${demo ? "demo" : "admin"}.js" type="module"></script>
+    ${demo ? '<script id="demo-content-config" type="application/json">' + demoConfig + "</script>" : ""}
   </head>
   <body>
     <header class="site-header">
@@ -45,8 +52,55 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
               <option value="all">전체</option>
             </select>
           </label>
+          <details>
+            <summary>목록 필터 및 정렬</summary>
+            <div class="fields compact-fields">
+              <label>콘텐츠 소스 <select id="filter-source"><option value="">전체</option></select></label>
+              <label>유형 <select id="filter-type"><option value="">전체</option></select></label>
+              <label>태그 <input id="filter-tag" type="search" maxlength="48" /></label>
+              <label>정렬 <select id="note-order"><option value="modified">최신 수정</option><option value="created">최신 생성</option><option value="published">최신 발행</option><option value="title">제목</option><option value="order">사용자 지정</option><option value="category">분류 순서</option></select></label>
+            </div>
+          </details>
+          <details id="category-tree-panel" open>
+            <summary>분류 트리</summary>
+            <ul id="category-tree" class="category-tree"></ul>
+          </details>
+          <details id="structure-panel" hidden>
+            <summary>콘텐츠 구조 관리</summary>
+            <form id="structure-form" class="compact-fields">
+              <label>관리 대상
+                <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>
+              </label>
+              <label>항목 <select id="structure-item"></select></label>
+              <label>고정 ID <input id="structure-id" required maxlength="80" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
+              <label>표시 이름 <input id="structure-name" required maxlength="100" /></label>
+              <label>설명 <input id="structure-description" maxlength="500" /></label>
+              <label>표시 순서 <input id="structure-order" type="number" min="0" step="1" value="10" required /></label>
+              <label>저장 경로 <input id="structure-path" required placeholder="content/example" maxlength="250" /></label>
+              <label>공개 경로 <input id="structure-url" placeholder="example" maxlength="250" /></label>
+              <label id="structure-parent-label">상위 카테고리 <select id="structure-parent"></select></label>
+              <label id="structure-source-label">소스 <select id="structure-source"></select></label>
+              <label class="inline-control"><input id="structure-enabled" type="checkbox" checked />활성화</label>
+              <label class="inline-control" id="structure-nav-label"><input id="structure-nav" type="checkbox" checked />공개 탐색에 표시</label>
+              <label class="inline-control" id="structure-publish-label"><input id="structure-publish" type="checkbox" checked />공개 발행 허용</label>
+              <label id="structure-access-label">접근 범위 <select id="structure-access"><option value="edit">읽기 및 편집</option><option value="read">읽기</option></select></label>
+              <div class="actions">
+                <button type="submit">변경 검토</button>
+                <button type="button" id="structure-up">위로</button>
+                <button type="button" id="structure-down">아래로</button>
+                <button type="button" id="structure-delete">삭제 검토</button>
+                <button type="button" id="structure-refresh">새로고침</button>
+              </div>
+            </form>
+          </details>
           <p id="list-status" class="muted" aria-live="polite"></p>
           <ul id="notes" aria-label="최근 수정순 게시글"></ul>
+          <div id="bulk-controls" hidden class="compact-fields">
+            <p id="selected-notes" class="muted" aria-live="polite"></p>
+            <label>선택한 글의 새 분류 <select id="bulk-destination"></select></label>
+            <button id="bulk-move" type="button">일괄 이동 검토</button>
+            <button id="bulk-clear" type="button">선택 해제</button>
+          </div>
         </aside>
         <div class="writing">
           <form id="note-form">
@@ -56,9 +110,6 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
               <div class="fields">
                 <label>카테고리
                   <select id="category">
-                    <option value="physical-ai">Physical AI</option>
-                    <option value="journal">Journal</option>
-                    <option value="wiki">Wiki</option>
                   </select>
                 </label>
                 <label>하위 카테고리
@@ -71,6 +122,24 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
                 <label>태그 <input id="tags" placeholder="robotics, 제어" /></label>
               </div>
               <p id="current-path" class="muted" hidden></p>
+              <details id="metadata-panel">
+                <summary>문서 메타데이터 및 템플릿</summary>
+                <div class="fields compact-fields">
+                  <label>요약 <input id="description" maxlength="160" /></label>
+                  <label>문서 유형 <select id="document-type"><option value="">선택</option></select></label>
+                  <label>문서 성숙도 <select id="document-status"><option value="">선택</option><option value="working">작업 중</option><option value="reviewed">검토됨</option><option value="maintained">관리 중</option></select></label>
+                  <label>작성일 <input id="document-created" type="date" /></label>
+                  <label>초판 공개일 <input id="document-published" type="date" /></label>
+                  <label class="inline-control"><input id="document-listing" type="checkbox" />인덱스 문서</label>
+                  <label>이전 공개 경로 <input id="document-aliases" placeholder="예: wiki/old-note" /></label>
+                  <label>사용자 지정 순서 <input id="document-order" min="0" type="number" step="1" /></label>
+                  <label>시리즈 <input id="document-series" maxlength="120" /></label>
+                  <label>시리즈 순서 <input id="document-series-order" min="0" type="number" step="1" /></label>
+                  <label>참고문헌 <textarea id="document-references" rows="4" placeholder="항목당 한 줄"></textarea></label>
+                  <p id="document-information" class="muted"></p>
+                  <button type="button" id="insert-template">선택한 유형의 템플릿 삽입</button>
+                </div>
+              </details>
               <div class="view-tools">
                 <div class="view-buttons" role="group" aria-label="편집 화면">
                   <button type="button" data-view="edit">편집</button>
@@ -132,6 +201,15 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
               </div>
             </fieldset>
           </form>
+          <details id="document-structure" hidden>
+            <summary>문서 이동 및 삭제</summary>
+            <p class="muted">논리 분류를 이동하면 파일과 공개 주소가 유지됩니다.</p>
+            <div class="actions">
+              <label>이동할 분류 <select id="document-destination"></select></label>
+              <button id="document-move" type="button">이동 검토</button>
+              <button id="document-delete" type="button">삭제 검토</button>
+            </div>
+          </details>
           <section id="publication" aria-labelledby="publication-title" hidden>
             <h2 id="publication-title">발행 상태</h2>
             <p id="publish-status" aria-live="polite"></p>

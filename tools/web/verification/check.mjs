@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { chromium } from "playwright"
+import { isCategoryVisible, registry } from "../../content/registry.mjs"
 import { verifyDemo } from "./demo.mjs"
 
 const [origin, revision, evidence] = process.argv.slice(2)
@@ -82,29 +83,40 @@ try {
   assert.match(await home.headerValue("x-robots-tag"), /noindex/i)
   assert.equal(await desktop.title(), "Pachylab Blog")
   await desktop.getByRole("heading", { name: "최근 게시글" }).waitFor()
-  await desktop.getByRole("link", { name: "Physical AI 기술 노트" }).waitFor()
+  const domains = desktop.locator(".research-domains")
+  const visibleCategories = registry.categories.filter(
+    (category) => category.nav && isCategoryVisible(registry, category),
+  )
+  const roots = visibleCategories.filter((category) => !category.parentId)
+  for (const category of roots) {
+    const link = domains
+      .getByRole("link")
+      .filter({ has: desktop.getByText(category.name, { exact: true }) })
+    const url = new URL(await link.getAttribute("href"), origin + "/blog/")
+    assert.equal(url.pathname, "/blog/" + category.urlPath + "/")
+  }
   await desktop.locator(".darkmode").click()
   assert.equal(await desktop.locator("html").getAttribute("saved-theme"), "dark")
   await desktop.locator(".darkmode").click()
-  await desktop
-    .locator(".explorer-content")
-    .getByRole("link", { name: "Physical AI", exact: true })
-    .first()
-    .waitFor()
+  if (roots.length) {
+    await desktop
+      .locator(".explorer-content")
+      .getByRole("link", { name: roots[0].name, exact: true })
+      .first()
+      .waitFor()
+  }
   await shot(desktop, "blog-home")
   await desktop.locator(".search-button").click()
-  await desktop.locator(".search-bar").fill("System Hacking")
-  await desktop.locator(".result-card").filter({ hasText: "System Hacking" }).first().click()
-  await desktop.getByRole("heading", { name: "System Hacking", exact: true }).waitFor()
+  const detailRoute = "wiki/security/pwn"
+  const detailName =
+    visibleCategories.find((category) => category.urlPath === detailRoute)?.name ?? "System Hacking"
+  await desktop.locator(".search-bar").fill(detailName)
+  await desktop.locator(`.result-card[href$="/blog/${detailRoute}/"]`).first().click()
+  await desktop.getByRole("heading", { name: detailName, exact: true }).waitFor()
   await shot(desktop, "blog-detail")
-  for (const [route, title] of [
-    ["physical-ai/", "Physical AI"],
-    ["journal/", "Journal"],
-    ["wiki/", "Wiki"],
-    ["wiki/security/pwn/", "System Hacking"],
-  ]) {
-    await openBlog(desktop, origin + "/blog/" + route)
-    await desktop.getByRole("heading", { name: title, exact: true }).first().waitFor()
+  for (const category of roots) {
+    await openBlog(desktop, origin + "/blog/" + category.urlPath + "/")
+    await desktop.getByRole("heading", { name: category.name, exact: true }).first().waitFor()
   }
   const sitemap = await desktop.request.get(origin + "/blog/sitemap.xml")
   assert.ok(sitemap.ok())

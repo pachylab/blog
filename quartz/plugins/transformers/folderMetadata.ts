@@ -1,5 +1,6 @@
 import { QuartzTransformerPlugin } from "../types"
 import { slugTag } from "../../util/path"
+import { stagedContentOrigin } from "../../util/contentProvenance"
 
 type FolderDefaults = {
   draft?: boolean
@@ -261,7 +262,9 @@ export const FolderMetadata: QuartzTransformerPlugin = () => ({
           const isFolderIndex = parts.at(-1) === "index"
           const isListingPage = frontmatter.listing === true || frontmatter.listEntry === true
 
-          if (frontmatter.draft == null && defaults.draft != null)
+          const registeredProject =
+            parts[0] === "projects" && stagedContentOrigin(relativePath)?.categoryId
+          if (frontmatter.draft == null && defaults.draft != null && !registeredProject)
             frontmatter.draft = defaults.draft
           frontmatter.tags =
             isFolderIndex || isListingPage ? [] : mergeTags(frontmatter.tags, defaults.tags)

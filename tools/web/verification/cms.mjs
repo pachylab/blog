@@ -5,6 +5,7 @@ import serve from "serve-handler"
 import { chromium } from "playwright"
 import { createAdmin } from "../../../api/admin.js"
 import { repositoryId } from "../content.mjs"
+import { verifyStructure } from "./structure.mjs"
 import { setImage } from "./demo.mjs"
 
 const fakeOrigin = "https://cms-test.invalid"
@@ -123,7 +124,12 @@ async function request(url, options) {
     const oldEntries = trees.get(data.base_tree)
     const newPaths = new Set(data.tree.map((value) => value.path))
     return json(
-      { sha: tree([...oldEntries.filter((value) => !newPaths.has(value.path)), ...data.tree]) },
+      {
+        sha: tree([
+          ...oldEntries.filter((value) => !newPaths.has(value.path)),
+          ...data.tree.filter((entry) => entry.sha !== null),
+        ]),
+      },
       201,
     )
   }
@@ -214,13 +220,14 @@ const browser = await chromium.launch({
   executablePath: process.env.PACHYLAB_CHROMIUM,
 })
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
+  const page = await context.newPage()
   const errors = []
   page.on("pageerror", (error) => errors.push(error.message))
   page.on("console", (entry) => {
     if (entry.type() === "error" && !entry.text().includes("409")) errors.push(entry.text())
   })
-  await page.route("**/*", (route) => {
+  await page.context().route("**/*", (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue()
     errors.push("Unexpected browser destination: " + route.request().url())
     return route.abort()
@@ -276,8 +283,8 @@ try {
   assert.equal(await page.locator("#published-link").getAttribute("href"), fakeOrigin + target)
 
   await page.locator("#query").fill("본문 검색용 단서")
-  await page.getByText("1개 · 최근 수정순").waitFor()
-  await page.locator("#filter-category").selectOption("physical-ai/sensors")
+  await page.locator("#list-status").getByText("1개", { exact: true }).waitFor()
+  await page.locator("#filter-category").selectOption("physical-ai")
   await page.getByRole("button", { name: /글 제목/ }).waitFor()
   await page.locator("#markdown").fill("병합 전에 내가 작성한 내용")
   addRemoteEdit()
@@ -299,6 +306,12 @@ try {
   assert.match(markdown, /병합 전에 내가 작성한 내용/)
   assert.equal(calls.filter(([method]) => method === "PATCH").length, 2)
   assert.ok(!(await page.evaluate(() => JSON.stringify(sessionStorage))).includes(fakeToken))
+  await verifyStructure(page, {
+    file,
+    target,
+    evidence: process.env.PACHYLAB_BROWSER_EVIDENCE,
+    countRefUpdates: () => calls.filter(([method]) => method === "PATCH").length,
+  })
   assert.deepEqual(errors, [])
   console.log(
     "Mock CMS browser passed: scoped mock login, search, one-commit image + Markdown, build and deploy failures, exact live URL, conflict and merge.",

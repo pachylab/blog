@@ -42,6 +42,8 @@ flowchart LR
 const localAttachments = new Map()
 
 async function demoApi(action, { query, data } = {}) {
+  if (action === "registry")
+    return JSON.parse(document.getElementById("demo-content-config").textContent)
   if (action === "sample") return examples[0]
   if (action === "notes") {
     const search = query.q.toLocaleLowerCase("ko")
