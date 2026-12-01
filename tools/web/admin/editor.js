@@ -5,7 +5,10 @@ const loginErrors = new Map([
   ["cancelled", "GitHub 로그인이 취소되었습니다. 이 화면에서 다시 로그인할 수 있습니다."],
   ["account", "이 GitHub 계정은 관리자 목록에 없습니다. 허용된 계정으로 다시 로그인하세요."],
   ["repository", "이 GitHub 계정에 pachylab/blog 저장소 편집 권한이 필요합니다."],
-  ["installation", "GitHub App이 pachylab/blog 한 곳에 설치되어 있는지와 권한을 확인하세요."],
+  [
+    "installation",
+    "pachylab 계정의 GitHub App 설치 설정에서 블로그 CMS 앱을 열고, Only select repositories에서 blog 하나를 선택해 저장하세요. 이미 선택했다면 앱의 저장소 권한을 확인하세요.",
+  ],
   [
     "credentials",
     "GitHub가 앱 인증정보를 거부했습니다. 이 배포의 Vercel 환경변수에 같은 GitHub App의 Client ID와 유효한 Client Secret을 설정한 뒤 다시 배포하세요.",
@@ -499,7 +502,9 @@ export function startEditor(api, { demo = false } = {}) {
         : "GitHub App 인증 설정이 완료되면 글을 편집할 수 있습니다."
       field("login").hidden = session.authorized
       field("logout").hidden = !session.authorized
-      const loginError = loginErrors.get(new URLSearchParams(location.search).get("login_error"))
+      const reason = new URLSearchParams(location.search).get("login_error")
+      const loginError = loginErrors.get(reason)
+      field("installation-settings").hidden = session.authorized || reason !== "installation"
       if (loginError) say(loginError, true)
       if (!session.authorized) return
       lastPublication = storageRead(publicationKey) ?? storageRead("pachylab-editor-publication-v1")

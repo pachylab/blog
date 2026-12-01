@@ -23,6 +23,7 @@ const exchangeReasons = new Map([
   ["invalid_code_verifier", "code"],
   ["repository_not_found", "repository"],
   ["app_not_installed", "installation"],
+  ["installation_missing_access", "installation"],
 ])
 
 export class OAuthError extends CmsError {

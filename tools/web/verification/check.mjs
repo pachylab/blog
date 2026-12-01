@@ -211,6 +211,11 @@ try {
     report.checks.admin.unissuedCodeResult = reason
     const afterRejection = await admin.request.get(origin + "/api/admin?action=session")
     assert.equal((await afterRejection.json()).authorized, false)
+    await admin.goto(origin + "/api/admin?login_error=installation")
+    const settings = admin.getByRole("link", { name: "GitHub App 설치 설정" })
+    await settings.waitFor()
+    assert.equal(await settings.getAttribute("href"), "https://github.com/settings/installations")
+    report.checks.admin.installationHelp = true
   }
   const demo = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
   observe(demo)

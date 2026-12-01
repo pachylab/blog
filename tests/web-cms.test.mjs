@@ -252,6 +252,7 @@ test("OAuth exchange failures expose only fixed reasons and do not issue a sessi
     [provider("unverified_user_email", 403), "email"],
     [provider("repository_not_found", 200), "repository"],
     [provider("app_not_installed", 403), "installation"],
+    [provider("installation_missing_access", 200), "installation"],
     [provider("some_new_condition", 200), "exchange", "some_new_condition"],
     [provider(code, 400), "exchange"],
     [provider(secret, 400), "exchange"],

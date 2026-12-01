@@ -30,6 +30,7 @@ export function renderAdminPage({ demo = false, production = false } = {}) {
         <h1>관리자 로그인</h1>
         <p id="notice">로그인 설정을 확인하는 중입니다.</p>
         <a id="github-login" href="/api/admin?action=login" hidden>GitHub로 로그인</a>
+        <a id="installation-settings" href="https://github.com/settings/installations" hidden>GitHub App 설치 설정</a>
         ${production ? "" : '<a class="button-link" href="/admin-demo">편집기 체험</a>'}
       </section>
       <section id="workspace" hidden aria-label="글 편집">
