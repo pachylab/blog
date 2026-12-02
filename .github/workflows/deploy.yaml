@@ -105,7 +105,7 @@ jobs:
         with:
           node-version: 22.16.0
       - name: Install pinned Vercel deployment dependencies
-        run: npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix tools/web/vercel-ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Stage, verify and promote production
         env:
           GH_TOKEN: ${{ github.token }}

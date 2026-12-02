@@ -3,7 +3,9 @@
   "private": true,
   "dependencies": {
     "@vercel/client": "18.13.0",
-    "@vercel/routing-utils": "6.6.1",
+    "@vercel/routing-utils": "6.6.1"
+  },
+  "devDependencies": {
     "vercel": "68.0.0"
   }
 }

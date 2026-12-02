@@ -6,6 +6,8 @@ on:
       - codex/unify-blog-production
     paths:
       - ".github/workflows/sec01-deploy-minimize.yml"
+      - "tools/web/vercel-ci/package.json"
+      - "tools/web/vercel-ci/package-lock.json"
 
 permissions:
   contents: read
@@ -35,10 +37,12 @@ jobs:
           const valid = lock => Object.values(lock.packages).every(entry =>
             !entry.resolved || /^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved))
           if (!valid(before)) throw new Error("Non-public dependency registry")
-          if (manifest.dependencies.vercel !== "68.0.0" || manifest.devDependencies)
-            throw new Error("Unexpected original manifest")
-          delete manifest.dependencies.vercel
-          manifest.devDependencies = { vercel: "68.0.0" }
+          if (manifest.dependencies.vercel === "68.0.0" && !manifest.devDependencies) {
+            delete manifest.dependencies.vercel
+            manifest.devDependencies = { vercel: "68.0.0" }
+          } else if (manifest.dependencies.vercel || manifest.devDependencies?.vercel !== "68.0.0") {
+            throw new Error("Unexpected CLI classification")
+          }
           write("package.json", manifest)
           const run = spawnSync("npm", [
             "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
