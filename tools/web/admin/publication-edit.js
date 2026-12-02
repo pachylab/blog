@@ -15,11 +15,8 @@ export function reconcileReview(draft, pending, receipt, status) {
   if (status.state === "reviewClosed" && !status.deployedSha) {
     return { ...draft, pendingReview: null, localDraft: true }
   }
-  if (
-    !shaPattern.test(status.deployedSha ?? "") ||
-    !shaPattern.test(status.reviewHeadSha ?? "")
-  )
-    return null
+  if (!shaPattern.test(status.deployedSha ?? "")) return null
+  if (!shaPattern.test(status.reviewHeadSha ?? "")) return null
   if (status.reviewHeadSha !== pending.sha) {
     return { ...draft, pendingReview: null, localDraft: true }
   }
