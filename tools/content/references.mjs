@@ -16,7 +16,12 @@ const existingAbout = new Set([
   "[[maps/crypto|Cryptography]]",
   "[[maps/cs|Computer Science]]",
 ])
-const origins = new Set([previewTarget.blogOrigin, productionTarget.blogOrigin, pagesOrigin])
+const origins = new Set([
+  previewTarget.blogOrigin,
+  productionTarget.blogOrigin,
+  productionTarget.adminOrigin,
+  pagesOrigin,
+])
 const staticRoutes = new Set(["favicon.ico", "sitemap.xml", "index.xml", "build-version.json"])
 const wikiReferences = /!?\[\[([^|\]\n]+)(?:\|[^\]\n]*)?\]\]/g
 

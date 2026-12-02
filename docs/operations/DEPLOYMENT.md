@@ -1,5 +1,12 @@
 # 배포 및 운영 출시 가이드
 
+## U10 공식 주소 전환 후보
+
+- 공식 공개 주소는 `https://blog.pachylab.com/blog/`이며, 관리자 OAuth는 기존 `https://pachylab-blog-preview.vercel.app/api/admin`을 유지한다. 두 호스트의 역할을 분리하며 공개 호스트에서 관리자 세션 접근을 허용하지 않는다.
+- Vercel 및 Pages 빌드는 공식 공개 주소를 canonical·사이트맵·RSS에 사용한다. Vercel의 기본 호스트와 Preview에는 noindex를 유지한다. Pages의 기존 글 경로와 산출물은 백업으로 보존한다.
+- 최초 전환 PR은 이전 운영 SHA의 세 HTTPS 주소를 검사한다. 승격 전후 기존 검증에 공식 공개 도메인 검사를 추가하며, 양쪽 배포 이후 별도 무인증 작업에서 세 주소의 SHA와 canonical을 확인한다. 실패 시 운영 원장에 기록한다.
+- 실제 관리자 인증과 기존 주소 리다이렉트는 별도 검증 후 진행한다. DNS와 GitHub App의 OAuth callback은 이 후보에서 변경하지 않는다.
+
 ## U04~U05 운영 통합 후보 (미출시)
 
 이 절이 아래의 기존 Pages 중심 운영 절차보다 우선하는 통합 후보 명세다. 운영 브랜치는 기존 `v4`를 유지하며, CMS는 보호된 `v4` 대상 PR을 생성한다. Vercel Production이 유일한 발행 성공 판정 대상이다. 현재 Vercel 기본 호스트를 유지하고 개인 도메인·OAuth·canonical URL·Pages 이전은 후속 U06~U09에서 처리한다.

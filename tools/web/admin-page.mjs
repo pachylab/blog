@@ -1,12 +1,14 @@
 import { documentTypes, researchTemplates } from "../content/metadata.mjs"
 import typeDefinitions from "../content/document-types.json" with { type: "json" }
 import { registry } from "../content/registry.mjs"
+import { productionTarget } from "./targets.mjs"
 
 export function renderAdminPage({
   demo = false,
   production = false,
   templates = researchTemplates,
 } = {}) {
+  const blog = production ? productionTarget.blogOrigin + "/blog/" : "/blog/"
   const demoConfig = demo
     ? JSON.stringify({ registry, documentTypes, researchTemplates: templates }).replaceAll(
         "<",
@@ -32,9 +34,9 @@ export function renderAdminPage({
   </head>
   <body>
     <header class="site-header">
-      <a class="brand" href="/blog/">Pachylab</a>
+      <a class="brand" href="${blog}">Pachylab</a>
       <span>${demo ? "편집기 체험" : "글 편집기"}</span>
-      <a class="blog-link" href="/blog/">공개 블로그</a>
+      <a class="blog-link" href="${blog}">공개 블로그</a>
       <button type="button" id="logout" hidden>로그아웃</button>
     </header>
     <main>

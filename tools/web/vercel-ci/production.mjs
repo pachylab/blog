@@ -7,11 +7,12 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { createArchiveDates } from "../../content/archive-dates.mjs"
 import { productionTarget, repository, repositoryId } from "../targets.mjs"
+import { verifyBlog } from "../verification/public-domain.mjs"
 
 const execFile = promisify(execFileCallback)
 const projectId = "prj_DmUCWr2Teq6TRdkz58S4eSVrC4CE"
 const teamId = "team_cmRjT0RVd4OCy3A6wiAfkldA"
-const alias = new URL(productionTarget.blogOrigin).hostname
+const alias = new URL(productionTarget.adminOrigin).hostname
 const shaPattern = /^[a-f0-9]{40}$/
 const idPattern = /^dpl_[A-Za-z0-9]+$/
 const urlPattern = /^pachylab-blog-preview-[a-z0-9-]+-pachylab\.vercel\.app$/
@@ -209,10 +210,15 @@ async function run() {
       sha: GITHUB_SHA,
       checkBranch,
       lookup,
-      verify: (host, revision, published) =>
-        verifyProduction(host, revision, published, fetch, delay, (diagnostic) =>
+      async verify(host, revision, published) {
+        const valid = await verifyProduction(host, revision, published, fetch, delay, (diagnostic) =>
           console.warn("Production smoke check: " + JSON.stringify(diagnostic)),
-        ),
+        )
+        if (!valid || !published) return valid
+        const publicDomain = await verifyBlog(productionTarget.blogOrigin, revision, true)
+        console.log("Official public domain: " + (publicDomain ? "PASS" : "FAIL"))
+        return publicDomain
+      },
       async stage(sha) {
         const archiveDates = await createArchiveDates(sha)
         const archive = join(scratch, "source.tar")
