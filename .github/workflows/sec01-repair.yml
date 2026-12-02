@@ -1,0 +1,92 @@
+name: SEC01 compatible dependency repair candidate
+
+on:
+  push:
+    branches:
+      - codex/unify-blog-production
+    paths:
+      - ".github/workflows/sec01-repair.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.16.0
+      - name: Generate candidate lockfiles without forcing version ranges
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs"
+          import { spawnSync } from "node:child_process"
+          const scopes = [".", "tools/web/vercel-ci"]
+          const validRegistry = lock => Object.values(lock.packages).every(entry =>
+            !entry.resolved || /^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved))
+          const read = path => readFileSync(path, "utf8")
+          for (const cwd of scopes) {
+            const lockPath = cwd + "/package-lock.json"
+            const manifestPath = cwd + "/package.json"
+            const manifest = read(manifestPath)
+            const before = JSON.parse(read(lockPath))
+            if (!validRegistry(before)) throw new Error("Non-public registry")
+            const run = spawnSync("npm", [
+              "audit", "fix", "--package-lock-only", "--ignore-scripts", "--json",
+              "--registry=https://registry.npmjs.org", "--no-fund",
+            ], { cwd, encoding: "utf8", timeout: 240000, maxBuffer: 16 * 1024 * 1024 })
+            let report
+            try { report = JSON.parse(run.stdout) } catch {
+              throw new Error("Invalid npm repair response")
+            }
+            if (report.error || ![0, 1].includes(run.status)) throw new Error("Repair failed")
+            const after = JSON.parse(read(lockPath))
+            if (manifest !== read(manifestPath) || !validRegistry(after))
+              throw new Error("Unexpected manifest or registry change")
+            if (JSON.stringify(before.packages[""]) !== JSON.stringify(after.packages[""]))
+              throw new Error("Unexpected root declaration change")
+            const audit = spawnSync("npm", [
+              "audit", "--package-lock-only", "--ignore-scripts", "--json",
+              "--registry=https://registry.npmjs.org", "--audit-level=low",
+            ], { cwd, encoding: "utf8", timeout: 120000, maxBuffer: 16 * 1024 * 1024 })
+            const data = JSON.parse(audit.stdout)
+            if (data.error || !data.metadata?.vulnerabilities || ![0, 1].includes(audit.status))
+              throw new Error("Candidate audit failed")
+            const changes = []
+            for (const path of new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])) {
+              const old = before.packages[path]
+              const next = after.packages[path]
+              if (JSON.stringify(old) === JSON.stringify(next)) continue
+              changes.push({ path, from: old?.version ?? null, to: next?.version ?? null })
+              console.log("SEC01_DELTA " + JSON.stringify({ cwd, path, entry: next ?? null }))
+            }
+            console.log("SEC01_RESULT " + JSON.stringify({
+              cwd, changes, counts: data.metadata.vulnerabilities,
+              remaining: Object.values(data.vulnerabilities).map(v => ({
+                name: v.name, severity: v.severity, fix: v.fixAvailable,
+              })),
+            }))
+          }
+          JS
+      - name: Verify candidate root dependency installation and regressions
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+          npm test
+          VERCEL_ENV=production VERCEL_GIT_COMMIT_REF=v4 VERCEL_GIT_COMMIT_SHA="$GITHUB_SHA" npm run web:build
+          npm run web:pages
+      - name: Verify candidate deployment dependency resolution
+        run: |
+          npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
+          cd tools/web/vercel-ci
+          node --input-type=module -e 'const c = await import("@vercel/client"); const r = await import("@vercel/routing-utils"); if (typeof c.createDeployment !== "function" || typeof r.getTransformedRoutes !== "function") process.exit(1)'
+      - name: Confirm only lockfiles changed
+        run: |
+          git diff --name-only
+          git diff --exit-code -- . ':(exclude)package-lock.json' ':(exclude)tools/web/vercel-ci/package-lock.json'
