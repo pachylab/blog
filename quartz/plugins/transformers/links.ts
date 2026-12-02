@@ -148,13 +148,13 @@ export const CrawlLinks: QuartzTransformerPlugin<Partial<Options>> = (userOpts) 
                 }
 
                 if (!isAbsoluteUrl(node.properties.src, { httpOnly: false })) {
-                  let dest = node.properties.src as RelativeURL
-                  dest = node.properties.src = transformLink(
-                    file.data.slug!,
-                    dest,
-                    transformOptions,
-                  )
-                  node.properties.src = dest
+                  const src = node.properties.src
+                  // Markdown editors place attachments beside the note. An explicit
+                  // ./ or ../ path is relative even when Wiki links use shortest names.
+                  const options: TransformOptions = /^\.\.?\//.test(src)
+                    ? { ...transformOptions, strategy: "relative" }
+                    : transformOptions
+                  node.properties.src = transformLink(file.data.slug!, src, options)
                 }
               }
             })

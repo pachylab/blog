@@ -7,6 +7,14 @@ import { QuartzEmitterPlugin } from "../types"
 import { toHtml } from "hast-util-to-html"
 import { write } from "./helpers"
 import { i18n } from "../../i18n"
+import {
+  categoryAtSlug,
+  categoryOf,
+  categorySlug,
+  documentType,
+  documentTypeLabel,
+} from "../../util/publicContent"
+import { stagedContentOrigin } from "../../util/contentProvenance"
 
 export type ContentIndexMap = Map<FullSlug, ContentDetails>
 export type ContentDetails = {
@@ -19,6 +27,8 @@ export type ContentDetails = {
   richContent?: string
   date?: Date
   description?: string
+  categoryPath?: FullSlug
+  keywords?: string
 }
 
 interface Options {
@@ -43,7 +53,7 @@ function generateSiteMap(cfg: GlobalConfiguration, idx: ContentIndexMap): string
   const base = cfg.baseUrl ?? ""
   const createURLEntry = (slug: SimpleSlug, content: ContentDetails): string => `<url>
     <loc>https://${joinSegments(base, encodeURI(slug))}</loc>
-    ${content.date && `<lastmod>${content.date.toISOString()}</lastmod>`}
+    ${content.date ? `<lastmod>${content.date.toISOString()}</lastmod>` : ""}
   </url>`
   const urls = Array.from(idx)
     .map(([slug, content]) => createURLEntry(simplifySlug(slug), content))
@@ -99,15 +109,27 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
     async *emit(ctx, content) {
       const cfg = ctx.cfg.configuration
       const linkIndex: ContentIndexMap = new Map()
+      const generated = new Set<FullSlug>()
       const publishedLinks = new Set(content.map(([_tree, file]) => simplifySlug(file.data.slug!)))
       for (const [tree, file] of content) {
         const slug = file.data.slug!
-        const date = getDate(ctx.cfg.configuration, file.data) ?? new Date()
+        const isGenerated = stagedContentOrigin(file.data.relativePath)?.kind === "category"
+        const date = isGenerated
+          ? undefined
+          : (getDate(ctx.cfg.configuration, file.data) ?? new Date())
+        const category = categoryOf(file.data)
+        const type = documentType(file.data)
+        const configuredTitle = categoryAtSlug(slug)?.name
+        const originalTitle = file.data.frontmatter?.title
+        if (isGenerated) {
+          if (!category) continue
+          generated.add(slug)
+        }
         if (opts?.includeEmptyFiles || (file.data.text && file.data.text !== "")) {
           linkIndex.set(slug, {
             slug,
             filePath: file.data.relativePath!,
-            title: file.data.frontmatter?.title!,
+            title: configuredTitle ?? originalTitle ?? slug,
             links: (file.data.links ?? []).filter((link) => publishedLinks.has(link)),
             tags: file.data.frontmatter?.tags ?? [],
             content: file.data.text ?? "",
@@ -116,6 +138,16 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
               : undefined,
             date: date,
             description: file.data.description ?? "",
+            categoryPath: category?.nav ? categorySlug(category) : undefined,
+            keywords: [
+              category?.name,
+              category?.id,
+              configuredTitle && originalTitle !== configuredTitle && originalTitle,
+              type && documentTypeLabel(type),
+              type,
+            ]
+              .filter(Boolean)
+              .join(" "),
           })
         }
       }
@@ -130,9 +162,10 @@ export const ContentIndex: QuartzEmitterPlugin<Partial<Options>> = (opts) => {
       }
 
       if (opts?.enableRSS) {
+        const feedIndex = new Map([...linkIndex].filter(([slug]) => !generated.has(slug)))
         yield write({
           ctx,
-          content: generateRSSFeed(cfg, linkIndex, opts.rssLimit),
+          content: generateRSSFeed(cfg, feedIndex, opts.rssLimit),
           slug: (opts?.rssSlug ?? "index") as FullSlug,
           ext: ".xml",
         })

@@ -41,7 +41,11 @@ export function pageResources(
       {
         content: joinSegments(baseDir, "index.css"),
       },
-      ...staticResources.css,
+      ...staticResources.css.map((resource) =>
+        resource.content.startsWith("static/katex/")
+          ? { ...resource, content: joinSegments(baseDir, resource.content) }
+          : resource,
+      ),
     ],
     js: [
       {
@@ -55,7 +59,11 @@ export function pageResources(
         spaPreserve: true,
         script: contentIndexScript,
       },
-      ...staticResources.js,
+      ...staticResources.js.map((resource) =>
+        resource.contentType === "external" && resource.src.startsWith("static/katex/")
+          ? { ...resource, src: joinSegments(baseDir, resource.src) }
+          : resource,
+      ),
     ],
     additionalHead: staticResources.additionalHead,
   }
@@ -352,10 +360,13 @@ export function renderPage(
     <html lang={lang} dir={direction}>
       <Head {...componentData} />
       <body data-slug={slug}>
+        <a class="skip-link" href="#quartz-main">
+          본문으로 건너뛰기
+        </a>
         <div id="quartz-root" class="page">
           <Body {...componentData}>
             {LeftComponent}
-            <div class="center">
+            <main id="quartz-main" class="center">
               <div class="page-header">
                 <Header {...componentData}>
                   {header.map((HeaderComponent) => (
@@ -375,7 +386,7 @@ export function renderPage(
                   <BodyComponent {...componentData} />
                 ))}
               </div>
-            </div>
+            </main>
             {RightComponent}
             <Footer {...componentData} />
           </Body>

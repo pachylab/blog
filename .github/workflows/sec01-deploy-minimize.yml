@@ -1,0 +1,75 @@
+name: SEC01 API-only deployment regression
+
+on:
+  push:
+    branches:
+      - codex/unify-blog-production
+    paths:
+      - ".github/workflows/sec01-deploy-minimize.yml"
+      - ".github/workflows/mvp-verify.yml"
+      - ".github/workflows/deploy.yaml"
+      - "tools/web/vercel-ci/**"
+      - "tests/web-preview-deploy.test.mjs"
+      - "vercel.json"
+
+permissions:
+  contents: read
+
+jobs:
+  api-only:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.16.0
+      - name: Verify and audit API-only dependency graph
+        working-directory: tools/web/vercel-ci
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict"
+          import { readFileSync } from "node:fs"
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"))
+          const lock = JSON.parse(readFileSync("package-lock.json", "utf8"))
+          assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@vercel/client", "@vercel/routing-utils"])
+          assert.ok(!manifest.devDependencies)
+          for (const [path, entry] of Object.entries(lock.packages)) {
+            assert.ok(!entry.dev && !entry.devOptional)
+            assert.ok(!/(^|\/)node_modules\/(vercel|tar)$/.test(path))
+            assert.ok(!entry.resolved || /^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved))
+          }
+          JS
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          test ! -e node_modules/vercel
+          test ! -e node_modules/.bin/vercel
+          npm audit --package-lock-only --ignore-scripts --audit-level=high --registry=https://registry.npmjs.org
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict"
+          import { createRequire } from "node:module"
+          import { existsSync, readFileSync } from "node:fs"
+          import { createDeployment } from "@vercel/client"
+          import { getTransformedRoutes } from "@vercel/routing-utils"
+          const require = createRequire(import.meta.url)
+          const client = createRequire(require.resolve("@vercel/client"))
+          const routing = createRequire(require.resolve("@vercel/routing-utils"))
+          assert.equal(typeof createDeployment, "function")
+          assert.equal(client("minimatch/package.json").version, "5.1.8")
+          assert.equal(client("tar-fs/package.json").version, "1.16.6")
+          assert.equal(routing("path-to-regexp/package.json").version, "6.3.0")
+          const config = JSON.parse(readFileSync("../../../vercel.json", "utf8"))
+          const { routes, error } = getTransformedRoutes(config)
+          assert.ok(!error && routes?.length)
+          const lock = JSON.parse(readFileSync("package-lock.json", "utf8"))
+          const installed = Object.keys(lock.packages).filter(p => p && existsSync(p + "/package.json"))
+          assert.ok(!installed.some(p => /(^|\/)node_modules\/(vercel|tar)$/.test(p)))
+          console.log("SEC01_API_ONLY " + JSON.stringify({ packages: installed.length, routes: routes.length }))
+          JS
+      - name: Verify deployment behavior with mock providers only
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --import tsx --test tests/web-preview-deploy.test.mjs tests/production-deploy.test.mjs
+      - name: Confirm dependency verification did not modify the checkout
+        run: git diff --exit-code

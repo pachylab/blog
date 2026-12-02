@@ -1,0 +1,124 @@
+name: Verify MVP and deploy Vercel Preview
+
+on:
+  push:
+    branches:
+      - codex/mvp
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Read operating branch and protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/pachylab/blog/branches/v4 --jq '{protected, sha: .commit.sha}'
+      - name: Install project dependencies
+        run: npm ci
+      - name: Check TypeScript
+        run: npm run check:types
+      - name: Validate content registry and documents
+        run: npm run check:markdown
+      - name: Check repository formatting
+        run: npm run check:format
+      - name: Run automated tests
+        run: npm test
+      - name: Build Pages candidate
+        run: npm run web:pages
+      - name: Build Quartz preview
+        run: npm run web:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pachylab-mvp-preview
+          path: public
+          retention-days: 7
+          if-no-files-found: error
+
+  deploy-preview:
+    name: deploy-preview
+    needs: verify
+    if: github.repository == 'pachylab/blog' && github.repository_id == '1247492506'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    environment: pachylab-preview
+    concurrency:
+      group: pachylab-blog-preview-alias
+      cancel-in-progress: false
+    outputs:
+      credentials: ${{ steps.credentials.outputs.configured }}
+    steps:
+      - name: Require Vercel preview token
+        id: credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Configure VERCEL_TOKEN in the pachylab-preview Actions environment."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.16.0
+      - name: Install Vercel deployment dependencies
+        run: npm ci --prefix tools/web/vercel-ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Deploy verified revision to Vercel Preview
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/web/vercel-ci/deploy.mjs
+
+  remote-browser:
+    needs: [verify, deploy-preview]
+    if: always() && needs.verify.result == 'success' && (needs.deploy-preview.result == 'success' || needs.deploy-preview.outputs.credentials == 'false')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Install browser test dependencies
+        run: npm ci --prefix tools/web/verification --no-audit --no-fund
+      - name: Install Chromium
+        run: tools/web/verification/node_modules/.bin/playwright install --with-deps chromium
+      - name: Restore verified Preview files for isolated editor checks
+        uses: actions/download-artifact@v4
+        with:
+          name: pachylab-mvp-preview
+          path: public
+      - name: Install project dependencies for browser fixtures
+        run: npm ci --no-audit --no-fund
+      - name: Check the editor and literal search in isolated Chromium
+        env:
+          PACHYLAB_BROWSER_EVIDENCE: browser-evidence/isolated
+        run: |
+          node tools/web/verification/cms.mjs
+          node tools/web/verification/search.mjs
+      - name: Verify hosted Preview in Chromium
+        run: node tools/web/verification/check.mjs https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app "$GITHUB_SHA" browser-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pachylab-remote-browser
+          path: browser-evidence
+          retention-days: 7

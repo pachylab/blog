@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "blog",
+      "name": "Pachylab Blog",
+      "description": "연구 아카이브",
+      "repository": "pachylab/blog",
+      "repositoryId": 1247492506,
+      "branches": {
+        "preview": "codex/mvp",
+        "production": "v4"
+      },
+      "root": "content",
+      "urlPrefix": "",
+      "order": 10,
+      "enabled": true,
+      "publish": true,
+      "access": "edit"
+    }
+  ],
+  "categories": [
+    {
+      "id": "physical-ai",
+      "name": "Physical AI",
+      "description": "로봇, 센서, 제어에 관한 연구",
+      "sourceId": "blog",
+      "parentId": null,
+      "path": "content/physical-ai",
+      "urlPath": "physical-ai",
+      "order": 10,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "security",
+      "name": "Security",
+      "description": "시스템 보안과 분석",
+      "sourceId": "blog",
+      "parentId": null,
+      "path": "content/wiki/security",
+      "urlPath": "wiki/security",
+      "order": 20,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "wiki",
+      "name": "Knowledge Base",
+      "description": "공통 개념과 기술 지식",
+      "sourceId": "blog",
+      "parentId": null,
+      "path": "content/wiki",
+      "urlPath": "wiki",
+      "order": 30,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "journal",
+      "name": "Journal",
+      "description": "학습과 연구 일지",
+      "sourceId": "blog",
+      "parentId": null,
+      "path": "content/journal",
+      "urlPath": "journal",
+      "order": 40,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "projects",
+      "name": "Projects",
+      "description": "프로젝트 기록",
+      "sourceId": "blog",
+      "parentId": null,
+      "path": "content/projects",
+      "urlPath": "projects",
+      "order": 50,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "pwn",
+      "name": "System Hacking",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "security",
+      "path": "content/wiki/security/pwn",
+      "urlPath": "wiki/security/pwn",
+      "order": 10,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "re",
+      "name": "Reverse Engineering",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "security",
+      "path": "content/wiki/security/re",
+      "urlPath": "wiki/security/re",
+      "order": 20,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "malware",
+      "name": "Malware Analysis",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "security",
+      "path": "content/wiki/security/malware",
+      "urlPath": "wiki/security/malware",
+      "order": 30,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "dfir",
+      "name": "Digital Forensics",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "security",
+      "path": "content/wiki/security/dfir",
+      "urlPath": "wiki/security/dfir",
+      "order": 40,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "cs",
+      "name": "Computer Science",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "wiki",
+      "path": "content/wiki/cs",
+      "urlPath": "wiki/cs",
+      "order": 10,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "platforms",
+      "name": "Platforms",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "wiki",
+      "path": "content/wiki/platforms",
+      "urlPath": "wiki/platforms",
+      "order": 20,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "tools",
+      "name": "Tools",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "wiki",
+      "path": "content/wiki/tools",
+      "urlPath": "wiki/tools",
+      "order": 30,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "android",
+      "name": "Android",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "platforms",
+      "path": "content/wiki/platforms/android",
+      "urlPath": "wiki/platforms/android",
+      "order": 10,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "ios",
+      "name": "iOS",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "platforms",
+      "path": "content/wiki/platforms/ios",
+      "urlPath": "wiki/platforms/ios",
+      "order": 20,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "linux",
+      "name": "Linux",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "platforms",
+      "path": "content/wiki/platforms/linux",
+      "urlPath": "wiki/platforms/linux",
+      "order": 30,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "windows",
+      "name": "Windows",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "platforms",
+      "path": "content/wiki/platforms/windows",
+      "urlPath": "wiki/platforms/windows",
+      "order": 40,
+      "enabled": true,
+      "nav": true
+    },
+    {
+      "id": "journal-2026",
+      "name": "2026",
+      "description": "",
+      "sourceId": "blog",
+      "parentId": "journal",
+      "path": "content/journal/2026",
+      "urlPath": "journal/2026",
+      "order": 10,
+      "enabled": true,
+      "nav": true
+    }
+  ]
+}

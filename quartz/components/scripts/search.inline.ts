@@ -9,6 +9,7 @@ interface Item {
   title: string
   content: string
   tags: string[]
+  keywords?: string
   [key: string]: any
 }
 
@@ -79,6 +80,10 @@ let index = new FlexSearch.Document<Item>({
         field: "tags",
         tokenize: "forward",
       },
+      {
+        field: "keywords",
+        tokenize: "forward",
+      },
     ],
   },
 })
@@ -90,101 +95,72 @@ const numSearchResults = 8
 const numTagResults = 5
 
 const tokenizeTerm = (term: string) => {
-  const tokens = term.split(/\s+/).filter((t) => t.trim() !== "")
-  const tokenLen = tokens.length
-  if (tokenLen > 1) {
-    for (let i = 1; i < tokenLen; i++) {
-      tokens.push(tokens.slice(0, i + 1).join(" "))
-    }
-  }
-
-  return tokens.sort((a, b) => b.length - a.length) // always highlight longest terms first
+  const tokens = term.trim().split(/\s+/).filter(Boolean)
+  if (tokens.length > 1) tokens.push(tokens.join(" "))
+  return [...new Set(tokens)].sort((a, b) => b.length - a.length)
 }
 
-function highlight(searchTerm: string, text: string, trim?: boolean) {
-  const tokenizedTerms = tokenizeTerm(searchTerm)
-  let tokenizedText = text.split(/\s+/).filter((t) => t !== "")
+function snippet(text: string, terms: string[]): string {
+  const words = text.trim().split(/\s+/)
+  if (words.length <= contextWindowWords * 2) return text
 
-  let startIndex = 0
-  let endIndex = tokenizedText.length - 1
-  if (trim) {
-    const includesCheck = (tok: string) =>
-      tokenizedTerms.some((term) => tok.toLowerCase().startsWith(term.toLowerCase()))
-    const occurrencesIndices = tokenizedText.map(includesCheck)
-
-    let bestSum = 0
-    let bestIndex = 0
-    for (let i = 0; i < Math.max(tokenizedText.length - contextWindowWords, 0); i++) {
-      const window = occurrencesIndices.slice(i, i + contextWindowWords)
-      const windowSum = window.reduce((total, cur) => total + (cur ? 1 : 0), 0)
-      if (windowSum >= bestSum) {
-        bestSum = windowSum
-        bestIndex = i
-      }
+  const matches = words.map((word) =>
+    terms.some((term) => word.toLowerCase().startsWith(term.toLowerCase())),
+  )
+  let best = 0
+  let score = matches.slice(0, contextWindowWords).filter(Boolean).length
+  let bestScore = score
+  for (let start = 1; start + contextWindowWords <= words.length; start++) {
+    score += Number(matches[start + contextWindowWords - 1]) - Number(matches[start - 1])
+    if (score > bestScore) {
+      bestScore = score
+      best = start
     }
-
-    startIndex = Math.max(bestIndex - contextWindowWords, 0)
-    endIndex = Math.min(startIndex + 2 * contextWindowWords, tokenizedText.length - 1)
-    tokenizedText = tokenizedText.slice(startIndex, endIndex)
   }
-
-  const slice = tokenizedText
-    .map((tok) => {
-      // see if this tok is prefixed by any search terms
-      for (const searchTok of tokenizedTerms) {
-        if (tok.toLowerCase().includes(searchTok.toLowerCase())) {
-          const regex = new RegExp(searchTok.toLowerCase(), "gi")
-          return tok.replace(regex, `<span class="highlight">$&</span>`)
-        }
-      }
-      return tok
-    })
-    .join(" ")
-
-  return `${startIndex === 0 ? "" : "..."}${slice}${
-    endIndex === tokenizedText.length - 1 ? "" : "..."
-  }`
+  const start = Math.max(0, best - contextWindowWords)
+  const end = start + 2 * contextWindowWords
+  return (
+    (start ? "..." : "") + words.slice(start, end).join(" ") + (end < words.length ? "..." : "")
+  )
 }
 
-function highlightHTML(searchTerm: string, el: HTMLElement) {
-  const p = new DOMParser()
-  const tokenizedTerms = tokenizeTerm(searchTerm)
-  const html = p.parseFromString(el.innerHTML, "text/html")
+function literalPattern(terms: string[]): RegExp | null {
+  if (!terms.length) return null
+  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+  return new RegExp(escaped.join("|"), "giu")
+}
 
-  const createHighlightSpan = (text: string) => {
-    const span = document.createElement("span")
-    span.className = "highlight"
-    span.textContent = text
-    return span
-  }
-
-  const highlightTextNodes = (node: Node, term: string) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      const nodeText = node.nodeValue ?? ""
-      const regex = new RegExp(term.toLowerCase(), "gi")
-      const matches = nodeText.match(regex)
-      if (!matches || matches.length === 0) return
-      const spanContainer = document.createElement("span")
-      let lastIndex = 0
-      for (const match of matches) {
-        const matchIndex = nodeText.indexOf(match, lastIndex)
-        spanContainer.appendChild(document.createTextNode(nodeText.slice(lastIndex, matchIndex)))
-        spanContainer.appendChild(createHighlightSpan(match))
-        lastIndex = matchIndex + match.length
-      }
-      spanContainer.appendChild(document.createTextNode(nodeText.slice(lastIndex)))
-      node.parentNode?.replaceChild(spanContainer, node)
-    } else if (node.nodeType === Node.ELEMENT_NODE) {
-      if ((node as HTMLElement).classList.contains("highlight")) return
-      Array.from(node.childNodes).forEach((child) => highlightTextNodes(child, term))
+function highlight(text: string, pattern: RegExp | null): DocumentFragment {
+  const fragment = document.createDocumentFragment()
+  let end = 0
+  if (pattern) {
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index!
+      fragment.append(text.slice(end, start))
+      const span = document.createElement("span")
+      span.className = "highlight"
+      span.textContent = match[0]
+      fragment.append(span)
+      end = start + match[0].length
     }
   }
+  fragment.append(text.slice(end))
+  return fragment
+}
 
-  for (const term of tokenizedTerms) {
-    highlightTextNodes(html.body, term)
+function highlightPreview(source: Element, pattern: RegExp | null): Node[] {
+  const copy = source.cloneNode(true) as Element
+  if (pattern) {
+    const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT)
+    const texts: Text[] = []
+    while (walker.nextNode()) texts.push(walker.currentNode as Text)
+    for (const text of texts) {
+      if (text.parentElement?.closest(".highlight, script, style, textarea")) continue
+      const fragment = highlight(text.data, pattern)
+      if (fragment.childElementCount) text.replaceWith(fragment)
+    }
   }
-
-  return html.body
+  return [...copy.childNodes]
 }
 
 async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: ContentIndex) {
@@ -210,6 +186,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   const enablePreview = searchLayout.dataset.preview === "true"
   let preview: HTMLDivElement | undefined = undefined
   let previewInner: HTMLDivElement | undefined = undefined
+  let previewRequest = 0
   const results = document.createElement("div")
   results.className = "results-container"
   appendLayout(results)
@@ -222,6 +199,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
   function hideSearch() {
     container.classList.remove("active")
+    container.setAttribute("aria-hidden", "true")
+    searchButton.setAttribute("aria-expanded", "false")
     searchBar.value = "" // clear the input when we dismiss the search
     if (sidebar) sidebar.style.zIndex = ""
     removeAllChildren(results)
@@ -237,6 +216,8 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     searchType = searchTypeNew
     if (sidebar) sidebar.style.zIndex = "1"
     container.classList.add("active")
+    container.setAttribute("aria-hidden", "false")
+    searchButton.setAttribute("aria-expanded", "true")
     searchBar.focus()
   }
 
@@ -277,82 +258,55 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
         await displayPreview(anchor)
         anchor.click()
       }
-    } else if (e.key === "ArrowUp" || (e.shiftKey && e.key === "Tab")) {
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Tab") {
       e.preventDefault()
-      if (results.contains(document.activeElement)) {
-        // If an element in results-container already has focus, focus previous one
-        const currentResult = currentHover
-          ? currentHover
-          : (document.activeElement as HTMLInputElement | null)
-        const prevResult = currentResult?.previousElementSibling as HTMLInputElement | null
-        currentResult?.classList.remove("focus")
-        prevResult?.focus()
-        if (prevResult) currentHover = prevResult
-        await displayPreview(prevResult)
-      }
-    } else if (e.key === "ArrowDown" || e.key === "Tab") {
-      e.preventDefault()
-      // The results should already been focused, so we need to find the next one.
-      // The activeElement is the search bar, so we need to find the first result and focus it.
-      if (document.activeElement === searchBar || currentHover !== null) {
-        const firstResult = currentHover
-          ? currentHover
-          : (document.getElementsByClassName("result-card")[0] as HTMLInputElement | null)
-        const secondResult = firstResult?.nextElementSibling as HTMLInputElement | null
-        firstResult?.classList.remove("focus")
-        secondResult?.focus()
-        if (secondResult) currentHover = secondResult
-        await displayPreview(secondResult)
+      const cards = Array.from(results.querySelectorAll<HTMLAnchorElement>("a.result-card"))
+      const focusedIndex = cards.indexOf(document.activeElement as HTMLAnchorElement)
+      const backwards = e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey)
+      const previousIndex = focusedIndex < 0 ? cards.length - 1 : focusedIndex - 1
+      const nextCard = cards[backwards ? previousIndex : focusedIndex + 1]
+      if (nextCard) {
+        nextCard.focus()
+        await displayPreview(nextCard)
+      } else {
+        searchBar.focus()
       }
     }
-  }
-
-  const formatForDisplay = (term: string, id: number) => {
-    const slug = idDataMap[id]
-    return {
-      id,
-      slug,
-      title: searchType === "tags" ? data[slug].title : highlight(term, data[slug].title ?? ""),
-      content: highlight(term, data[slug].content ?? "", true),
-      tags: highlightTags(term.substring(1), data[slug].tags),
-    }
-  }
-
-  function highlightTags(term: string, tags: string[]) {
-    if (!tags || searchType !== "tags") {
-      return []
-    }
-
-    return tags
-      .map((tag) => {
-        if (tag.toLowerCase().includes(term.toLowerCase())) {
-          return `<li><p class="match-tag">#${tag}</p></li>`
-        } else {
-          return `<li><p>#${tag}</p></li>`
-        }
-      })
-      .slice(0, numTagResults)
   }
 
   function resolveUrl(slug: FullSlug): URL {
     return new URL(resolveRelative(currentSlug, slug), location.toString())
   }
 
-  const resultToHTML = ({ slug, title, content, tags }: Item) => {
-    const htmlTags = tags.length > 0 ? `<ul class="tags">${tags.join("")}</ul>` : ``
+  function resultCard(slug: FullSlug, terms: string[], pattern: RegExp | null) {
+    const record = data[slug]
     const itemTile = document.createElement("a")
-    itemTile.classList.add("result-card")
+    itemTile.className = "result-card"
     itemTile.id = slug
     itemTile.href = resolveUrl(slug).toString()
-    itemTile.innerHTML = `
-      <h3 class="card-title">${title}</h3>
-      ${htmlTags}
-      <p class="card-description">${content}</p>
-    `
-    itemTile.addEventListener("click", (event) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-      hideSearch()
-    })
+
+    const title = document.createElement("h3")
+    title.className = "card-title"
+    title.append(highlight(record.title ?? "", searchType === "tags" ? null : pattern))
+    itemTile.append(title)
+    if (searchType === "tags" && record.tags?.length) {
+      const list = document.createElement("ul")
+      list.className = "tags"
+      for (const tag of record.tags.slice(0, numTagResults)) {
+        const item = document.createElement("li")
+        const label = document.createElement("p")
+        label.textContent = "#" + tag
+        if (tag.toLowerCase().includes(currentSearchTerm.toLowerCase()))
+          label.className = "match-tag"
+        item.append(label)
+        list.append(item)
+      }
+      itemTile.append(list)
+    }
+    const description = document.createElement("p")
+    description.className = "card-description"
+    description.append(highlight(snippet(record.content ?? "", terms), pattern))
+    itemTile.append(description)
 
     const handler = (event: MouseEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -373,18 +327,24 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return itemTile
   }
 
-  async function displayResults(finalResults: Item[]) {
+  async function displayResults(slugs: FullSlug[]) {
     removeAllChildren(results)
-    if (finalResults.length === 0) {
-      results.innerHTML = `<a class="result-card no-match">
-          <h3>No results.</h3>
-          <p>Try another search term?</p>
-      </a>`
+    if (slugs.length === 0) {
+      const empty = document.createElement("div")
+      empty.className = "result-card no-match"
+      const title = document.createElement("h3")
+      title.textContent = "검색 결과가 없습니다."
+      const help = document.createElement("p")
+      help.textContent = "다른 검색어를 입력해 보세요."
+      empty.append(title, help)
+      results.append(empty)
     } else {
-      results.append(...finalResults.map(resultToHTML))
+      const terms = tokenizeTerm(currentSearchTerm)
+      const pattern = literalPattern(terms)
+      results.append(...slugs.map((slug) => resultCard(slug, terms, pattern)))
     }
 
-    if (finalResults.length === 0 && preview) {
+    if (slugs.length === 0 && preview) {
       // no results, clear previous preview
       removeAllChildren(preview)
     } else {
@@ -420,9 +380,11 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   async function displayPreview(el: HTMLElement | null) {
     if (!searchLayout || !enablePreview || !el || !preview) return
     const slug = el.id as FullSlug
-    const innerDiv = await fetchContent(slug).then((contents) =>
-      contents.flatMap((el) => [...highlightHTML(currentSearchTerm, el as HTMLElement).children]),
-    )
+    const request = ++previewRequest
+    const pattern = literalPattern(tokenizeTerm(currentSearchTerm))
+    const contents = await fetchContent(slug)
+    if (!results.contains(el) || request !== previewRequest) return
+    const innerDiv = contents.flatMap((source) => highlightPreview(source, pattern))
     previewInner = document.createElement("div")
     previewInner.classList.add("preview-inner")
     previewInner.append(...innerDiv)
@@ -430,7 +392,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
     // scroll to longest
     const highlights = [...preview.getElementsByClassName("highlight")].sort(
-      (a, b) => b.innerHTML.length - a.innerHTML.length,
+      (a, b) => (b.textContent?.length ?? 0) - (a.textContent?.length ?? 0),
     )
     highlights[0]?.scrollIntoView({ block: "start" })
   }
@@ -453,7 +415,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
           query: query,
           // return at least 10000 documents, so it is enough to filter them by tag (implemented in flexsearch)
           limit: Math.max(numSearchResults, 10000),
-          index: ["title", "content"],
+          index: ["title", "content", "keywords"],
           tag: { tags: tag },
         })
         for (let searchResult of searchResults) {
@@ -474,7 +436,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       searchResults = await index.searchAsync({
         query: currentSearchTerm,
         limit: numSearchResults,
-        index: ["title", "content"],
+        index: ["title", "content", "keywords"],
       })
     }
 
@@ -487,10 +449,10 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     const allIds: Set<number> = new Set([
       ...getByField("title"),
       ...getByField("content"),
+      ...getByField("keywords"),
       ...getByField("tags"),
     ])
-    const finalResults = [...allIds].map((id) => formatForDisplay(currentSearchTerm, id))
-    await displayResults(finalResults)
+    await displayResults([...allIds].map((id) => idDataMap[id]))
   }
 
   document.addEventListener("keydown", shortcutHandler)
@@ -500,7 +462,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
   searchBar.addEventListener("input", onType)
   window.addCleanup(() => searchBar.removeEventListener("input", onType))
 
-  registerEscapeHandler(container, hideSearch)
+  registerEscapeHandler(container, () => {
+    if (container.classList.contains("active")) hideSearch()
+  })
   await fillDocument(data)
 }
 
@@ -522,6 +486,7 @@ async function fillDocument(data: ContentIndex) {
         title: fileData.title,
         content: fileData.content,
         tags: fileData.tags,
+        keywords: fileData.keywords ?? "",
       }),
     )
   }

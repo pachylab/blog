@@ -1,0 +1,313 @@
+import { fixtureRegistry, fixtureRegistryBlob } from "./helpers/content-registry.mjs"
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { test } from "node:test"
+import { attachment, CmsError, publish } from "../tools/web/content.mjs"
+import { readConfig, oauthStart, oauthCallback, authorizedSession } from "../tools/web/auth.mjs"
+import { publication } from "../tools/web/publication.mjs"
+import {
+  deploymentTarget,
+  gitRoot,
+  previewTarget,
+  productionTarget,
+  repositoryId,
+} from "../tools/web/targets.mjs"
+
+const head = "a".repeat(40)
+const tree = "b".repeat(40)
+const proposed = "c".repeat(40)
+const merged = "d".repeat(40)
+const newer = "e".repeat(40)
+const reviewRef = "codex/publish/" + "f".repeat(64)
+const file = "content/physical-ai/review-note.md"
+const page = productionTarget.blogOrigin + "/blog/physical-ai/review-note"
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
+const env = {
+  PACHYLAB_GITHUB_APP_CLIENT_ID: "mock-id",
+  PACHYLAB_GITHUB_APP_CLIENT_SECRET: "mock-secret",
+  PACHYLAB_CMS_SESSION_KEY: Buffer.alloc(32, 29).toString("base64url"),
+}
+const productionEnv = {
+  PACHYLAB_CMS_MODE: "production",
+  VERCEL_ENV: "production",
+  VERCEL_GIT_COMMIT_REF: "v4",
+}
+const ref = (target = productionTarget) => gitRoot + "/git/ref/heads/" + target.branch
+const response = (value) => Response.json(value)
+
+function pull(branch = reviewRef, sha = proposed, fields = {}) {
+  return {
+    number: 9,
+    state: "open",
+    base: { ref: "v4", repo: { id: repositoryId } },
+    head: { ref: branch, sha, repo: { id: repositoryId } },
+    ...fields,
+  }
+}
+
+test("hosting environment fixes the repository branch and callback origin", () => {
+  assert.equal(deploymentTarget({}), previewTarget)
+  assert.equal(deploymentTarget(productionEnv), productionTarget)
+  assert.equal(productionTarget.blogOrigin, "https://pachylab-blog-preview.vercel.app")
+  for (const mismatch of [
+    { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "codex/vercel-public-release" },
+    { ...productionEnv, VERCEL_ENV: "preview" },
+    { ...productionEnv, VERCEL_GIT_COMMIT_REF: "codex/mvp" },
+    { ...productionEnv, PACHYLAB_CMS_MODE: "preview" },
+    { VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "v4" },
+  ])
+    assert.equal(readConfig({ ...env, ...mismatch }), null)
+  assert.equal(readConfig({ ...env, ...productionEnv }).origin, productionTarget.adminOrigin)
+  assert.equal(
+    readConfig({
+      ...env,
+      ...productionEnv,
+      PACHYLAB_WEB_ORIGIN: previewTarget.adminOrigin,
+    }),
+    null,
+  )
+})
+
+test("production OAuth requires Pull requests write and rejects a preview session using the same key", async () => {
+  const production = readConfig({ ...env, ...productionEnv })
+  const preview = readConfig(env)
+  const user = { id: 262262308, login: "mock-admin" }
+  const now = 1_790_000_000_000
+  function github(pullRequests) {
+    return async (url) => {
+      const path = new URL(url).pathname
+      if (path === "/login/oauth/access_token")
+        return response({ access_token: "ghu_fixture", expires_in: 3600 })
+      if (path === "/user") return response(user)
+      if (path === "/repositories/" + repositoryId)
+        return response({
+          id: repositoryId,
+          full_name: "pachylab/blog",
+          owner: user,
+          permissions: { push: true },
+        })
+      if (path === "/user/installations")
+        return response({
+          installations: [
+            {
+              id: 7,
+              account: user,
+              repository_selection: "selected",
+              permissions: { contents: "write", actions: "read", pull_requests: pullRequests },
+            },
+          ],
+        })
+      if (path === "/user/installations/7/repositories")
+        return response({ total_count: 1, repositories: [{ id: repositoryId }] })
+      assert.fail(path)
+    }
+  }
+  function authenticate(config, request) {
+    const start = oauthStart(config, now)
+    const state = new URL(start.redirect).searchParams.get("state")
+    const url = new URL("/api/admin?code=mock&state=" + state, config.origin)
+    return oauthCallback(
+      { headers: { cookie: start.cookie.split(";")[0] } },
+      url,
+      config,
+      now,
+      request,
+    )
+  }
+  await assert.rejects(authenticate(production, github("read")), { status: 403 })
+  const session = await authenticate(preview, github(undefined))
+  const req = { headers: { cookie: session.split(";")[0] } }
+  assert.equal(authorizedSession(req, preview, now).id, user.id)
+  assert.equal(authorizedSession(req, production, now), null)
+  assert.match(await authenticate(production, github("write")), /HttpOnly; Secure; SameSite=Lax/)
+})
+
+test("production requires branch protection before opening a public review", async () => {
+  const changes = {
+    title: "Review",
+    category: "physical-ai",
+    slug: "review-note",
+    tags: [],
+    markdown: "Draft",
+  }
+  await assert.rejects(
+    publish(
+      async (path, method = "GET") => {
+        assert.equal(path, gitRoot + "/branches/v4")
+        assert.equal(method, "GET")
+        return { protected: false }
+      },
+      changes,
+      0,
+      productionTarget,
+    ),
+    { status: 403 },
+  )
+})
+
+test("production records one content commit and retries a PR request without moving v4", async () => {
+  const note = {
+    title: "Review",
+    category: "physical-ai",
+    slug: "review-note",
+    tags: ["physical-ai/control"],
+    markdown: "",
+    images: [png],
+    branch: "main",
+    repository: "example/other",
+  }
+  const image = attachment({ ...note, bytes: png }, fixtureRegistry())
+  note.markdown = "## Review\n\n![attachment](" + image.relative + ")"
+  const registry = fixtureRegistryBlob()
+  let savedRef
+  let savedPull
+  let failures = 1
+  let commitCount = 0
+  let createRefs = 0
+  async function api(path, method = "GET", data) {
+    assert.ok(path.startsWith(gitRoot + "/"))
+    assert.notEqual(method, "PATCH")
+    if (path === gitRoot + "/branches/v4") return { protected: true }
+    if (path === ref()) return { object: { sha: head } }
+    if (path === gitRoot + "/git/commits/" + head) return { tree: { sha: tree } }
+    if (path === gitRoot + "/git/commits/" + proposed)
+      return { tree: { sha: merged }, parents: [{ sha: head }] }
+    if (path.startsWith(gitRoot + "/git/trees/" + tree)) return { tree: [registry.entry] }
+    if (path === gitRoot + "/git/blobs/" + registry.entry.sha) return registry.blob
+    if (path === gitRoot + "/git/blobs")
+      return { sha: createHash("sha1").update(data.content).digest("hex") }
+    if (path === gitRoot + "/git/trees") {
+      assert.deepEqual(
+        data.tree.map((entry) => entry.path),
+        [image.relative.replace("./", "content/physical-ai/"), file],
+      )
+      return { sha: merged }
+    }
+    if (path.startsWith(gitRoot + "/pulls?")) {
+      const query = new URL(path, "https://api.github.com").searchParams
+      assert.equal(query.get("base"), "v4")
+      return savedPull ? [savedPull] : []
+    }
+    if (path.startsWith(gitRoot + "/git/ref/heads/codex/publish/")) {
+      if (!savedRef) throw new CmsError(404, "Ref missing")
+      assert.equal(path, gitRoot + "/git/ref/heads/" + savedRef)
+      return { object: { sha: proposed } }
+    }
+    if (path === gitRoot + "/git/commits" && method === "POST") {
+      assert.deepEqual(data.parents, [head])
+      commitCount++
+      return { sha: proposed }
+    }
+    if (path === gitRoot + "/git/refs" && method === "POST") {
+      assert.match(data.ref, /^refs\/heads\/codex\/publish\/[a-f0-9]{64}$/)
+      savedRef = data.ref.slice("refs/heads/".length)
+      createRefs++
+      return {}
+    }
+    if (path === gitRoot + "/pulls" && method === "POST") {
+      assert.equal(data.base, "v4")
+      assert.equal(data.head, savedRef)
+      if (failures-- > 0) throw new CmsError(502, "Temporary failure")
+      savedPull = pull(savedRef)
+      return savedPull
+    }
+    assert.fail(method + " " + path)
+  }
+  const now = Date.parse("2026-12-01T00:00:00Z")
+  await assert.rejects(publish(api, note, now, productionTarget), { status: 502 })
+  const receipt = await publish(api, note, now, productionTarget)
+  assert.equal(receipt.review, 9)
+  assert.equal(receipt.reviewRef, savedRef)
+  assert.equal(receipt.path, file)
+  assert.deepEqual(await publish(api, note, now, productionTarget), receipt)
+  assert.equal(commitCount, 1)
+  assert.equal(createRefs, 1)
+})
+
+test("Production status uses the merged SHA and requires the actual article to be served", async () => {
+  const input = { sha: proposed, path: file, review: "9", reviewRef }
+  let record = pull()
+  let finish = "success"
+  let build = "success"
+  let deploy = "success"
+  let served = proposed
+  let found = true
+  async function api(path) {
+    if (path === gitRoot + "/pulls/9") return record
+    if (path.startsWith(gitRoot + "/actions/workflows/deploy.yaml/runs?")) {
+      const query = new URL(path, "https://api.github.com").searchParams
+      assert.equal(query.get("head_sha"), merged)
+      assert.equal(query.get("event"), "push")
+      assert.equal(query.get("branch"), "v4")
+      return {
+        workflow_runs: [
+          { id: 21, head_sha: merged, head_branch: "v4", status: "completed", conclusion: finish },
+        ],
+      }
+    }
+    if (path.startsWith(gitRoot + "/actions/runs/21/jobs?"))
+      return {
+        jobs: [
+          { id: 1, name: "release-check", status: "completed", conclusion: build },
+          ...(deploy
+            ? [{ id: 2, name: "deploy-production", status: "completed", conclusion: deploy }]
+            : []),
+        ],
+      }
+    if (path === ref()) return { object: { sha: merged } }
+    assert.fail(path)
+  }
+  async function get(url, options) {
+    if (new URL(url).pathname.endsWith(".json")) return response({ revision: served })
+    assert.equal(new URL(url).origin + new URL(url).pathname, page)
+    assert.equal(options.method, "HEAD")
+    return new Response(null, {
+      status: found ? 200 : 404,
+      headers: { "Content-Type": "text/html" },
+    })
+  }
+  assert.equal((await publication(api, input, productionTarget, get)).state, "review")
+  record = pull(reviewRef, newer, { state: "closed", merged: true, merge_commit_sha: merged })
+  assert.equal((await publication(api, input, productionTarget, get)).state, "deploying")
+  served = merged
+  assert.equal((await publication(api, input, productionTarget, get)).url, page)
+  found = false
+  assert.equal((await publication(api, input, productionTarget, get)).state, "deploymentFailed")
+  finish = "failure"
+  found = true
+  assert.equal((await publication(api, input, productionTarget, get)).state, "published")
+  deploy = null
+  assert.equal((await publication(api, input, productionTarget, get)).state, "unconfirmed")
+  deploy = "failure"
+  assert.equal((await publication(api, input, productionTarget, get)).state, "deploymentFailed")
+  build = "failure"
+  assert.equal((await publication(api, input, productionTarget, get)).state, "buildFailed")
+  record = pull(reviewRef, proposed, { base: { ref: "v4", repo: { id: 1 } } })
+  await assert.rejects(publication(api, input, productionTarget, get), { status: 404 })
+})
+
+test("CMS rejects incomplete image files and unsafe tag path components before any Git request", async () => {
+  assert.throws(
+    () =>
+      attachment(
+        {
+          category: "physical-ai",
+          slug: "review-note",
+          bytes: Buffer.from(png, "base64").subarray(0, 23).toString("base64"),
+        },
+        fixtureRegistry(),
+      ),
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
+  )
+  await assert.rejects(
+    publish(() => assert.fail("No Git request expected"), {
+      category: "physical-ai",
+      slug: "review-note",
+      title: "Review",
+      markdown: "Draft",
+      tags: ["robotics/../draft"],
+    }),
+    { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
+  )
+})

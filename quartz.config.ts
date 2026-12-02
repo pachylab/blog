@@ -1,5 +1,6 @@
 import { QuartzConfig } from "./quartz/cfg"
 import * as Plugin from "./quartz/plugins"
+import { ArchiveFolderPage } from "./quartz/components/ResearchArchive"
 
 /**
  * Quartz 4 Configuration
@@ -14,16 +15,16 @@ const config: QuartzConfig = {
     enablePopovers: true,
     analytics: null,
     locale: "ko-KR",
-    baseUrl: "pachylab.github.io/blog",
+    baseUrl: process.env.PACHYLAB_PREVIEW_BASE_URL ?? "pachylab.github.io/blog",
     ignorePatterns: ["private", "templates", ".obsidian", "meta/**", "_drafts/**", "**/_drafts/**"],
     defaultDateType: "modified",
     theme: {
-      fontOrigin: "googleFonts",
+      fontOrigin: "local",
       cdnCaching: true,
       typography: {
-        header: "Inter",
-        body: "Inter",
-        code: "IBM Plex Mono",
+        header: "system-ui",
+        body: "system-ui",
+        code: "monospace",
       },
       colors: {
         lightMode: {
@@ -80,7 +81,7 @@ const config: QuartzConfig = {
       Plugin.AliasRedirects(),
       Plugin.ComponentResources(),
       Plugin.ContentPage(),
-      Plugin.FolderPage(),
+      Plugin.FolderPage({ pageBody: ArchiveFolderPage }),
       Plugin.TagPage(),
       Plugin.ContentIndex({
         enableSiteMap: true,

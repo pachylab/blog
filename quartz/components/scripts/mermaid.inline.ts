@@ -1,3 +1,4 @@
+import { getFullSlug, joinSegments, pathToRoot } from "../../util/path"
 import { registerEscapeHandler, removeAllChildren } from "./util"
 
 interface Position {
@@ -184,17 +185,16 @@ const cssVars = [
   "--codeFont",
 ] as const
 
-let mermaidImport = undefined
+let mermaidImport: Promise<typeof import("mermaid")> | undefined
 document.addEventListener("nav", async () => {
   const center = document.querySelector(".center") as HTMLElement
   const nodes = center.querySelectorAll("code.mermaid") as NodeListOf<HTMLElement>
   if (nodes.length === 0) return
 
-  mermaidImport ||= await import(
-    // @ts-ignore
-    "https://cdnjs.cloudflare.com/ajax/libs/mermaid/11.4.0/mermaid.esm.min.mjs"
-  )
-  const mermaid = mermaidImport.default
+  const src = joinSegments(pathToRoot(getFullSlug(window)), "static/mermaid/mermaid.esm.min.mjs")
+  mermaidImport ??= import(new URL(src, window.location.href).href)
+  const { default: mermaid } = await mermaidImport
+  if (!center.isConnected) return
 
   const textMapping: WeakMap<HTMLElement, string> = new WeakMap()
   for (const node of nodes) {
@@ -207,7 +207,7 @@ document.addEventListener("nav", async () => {
       node.removeAttribute("data-processed")
       const oldText = textMapping.get(node)
       if (oldText) {
-        node.innerHTML = oldText
+        node.textContent = oldText
       }
     }
 
@@ -222,7 +222,8 @@ document.addEventListener("nav", async () => {
     const darkMode = document.documentElement.getAttribute("saved-theme") === "dark"
     mermaid.initialize({
       startOnLoad: false,
-      securityLevel: "loose",
+      securityLevel: "strict",
+      htmlLabels: false,
       theme: darkMode ? "dark" : "base",
       themeVariables: {
         fontFamily: computedStyleMap["--codeFont"],
@@ -250,6 +251,7 @@ document.addEventListener("nav", async () => {
     const clipboardBtn = pre.querySelector(".clipboard-button") as HTMLButtonElement
     const expandBtn = pre.querySelector(".expand-button") as HTMLButtonElement
 
+    if (!clipboardBtn || !expandBtn || !codeBlock.querySelector("svg")) continue
     const clipboardStyle = window.getComputedStyle(clipboardBtn)
     const clipboardWidth =
       clipboardBtn.offsetWidth +

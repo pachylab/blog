@@ -1,0 +1,86 @@
+name: SEC01 dependency audit
+
+on:
+  push:
+    branches:
+      - codex/unify-blog-production
+    paths:
+      - ".github/workflows/sec01-audit.yml"
+      - "**/package.json"
+      - "**/package-lock.json"
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.16.0
+      - name: Audit public npm dependency metadata only
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs"
+          import { spawnSync } from "node:child_process"
+
+          const scopes = [
+            [".", []],
+            [".", ["--omit=dev"]],
+            ["tools/web/vercel-ci", []],
+            ["tools/web/vercel-ci", ["--omit=dev"]],
+            ["tools/web/verification", []],
+          ]
+          let failed = false
+          for (const [cwd, flags] of scopes) {
+            const lock = JSON.parse(readFileSync(cwd + "/package-lock.json", "utf8"))
+            for (const entry of Object.values(lock.packages)) {
+              if (entry.resolved && !/^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved)) {
+                throw new Error("Non-public registry dependency; audit stopped")
+              }
+            }
+            const run = spawnSync("npm", [
+              "audit", "--json", "--package-lock-only", "--ignore-scripts",
+              "--registry=https://registry.npmjs.org", "--audit-level=low", ...flags,
+            ], { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 })
+            let report
+            try {
+              report = JSON.parse(run.stdout)
+            } catch {
+              console.log(JSON.stringify({ cwd, flags, error: "Invalid audit response" }))
+              failed = true
+              continue
+            }
+            if (report.error || !report.metadata?.vulnerabilities || !report.vulnerabilities ||
+                ![0, 1].includes(run.status)) {
+              console.log(JSON.stringify({ cwd, flags, error: "Audit failed", status: run.status }))
+              failed = true
+              continue
+            }
+            const issues = Object.values(report.vulnerabilities).map(v => ({
+              name: v.name,
+              severity: v.severity,
+              direct: v.isDirect,
+              range: v.range,
+              via: v.via.map(a => typeof a === "string" ? a : {
+                title: a.title, url: a.url, severity: a.severity, range: a.range,
+              }),
+              nodes: v.nodes.map(path => ({
+                path, version: lock.packages[path]?.version ?? null,
+              })),
+              effects: v.effects,
+              fix: v.fixAvailable,
+            }))
+            console.log("SEC01 " + JSON.stringify({
+              cwd, flags, status: run.status, counts: report.metadata.vulnerabilities, issues,
+            }))
+          }
+          if (failed) process.exitCode = 2
+          JS
+          git diff --exit-code

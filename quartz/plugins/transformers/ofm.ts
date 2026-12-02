@@ -13,7 +13,6 @@ import { ReplaceFunction, findAndReplace as mdastFindReplace } from "mdast-util-
 import rehypeRaw from "rehype-raw"
 import { SKIP, visit } from "unist-util-visit"
 import path from "path"
-import { splitAnchor } from "../../util/path"
 import { JSResource, CSSResource } from "../../util/resources"
 // @ts-ignore
 import calloutScript from "../../components/scripts/callout.inline"
@@ -22,11 +21,36 @@ import checkboxScript from "../../components/scripts/checkbox.inline"
 // @ts-ignore
 import mermaidScript from "../../components/scripts/mermaid.inline"
 import mermaidStyle from "../../components/styles/mermaid.inline.scss"
-import { FilePath, pathToRoot, slugTag, slugifyFilePath } from "../../util/path"
+import {
+  FilePath,
+  FullSlug,
+  pathToRoot,
+  simplifySlug,
+  slugTag,
+  slugifyFilePath,
+  splitAnchor,
+} from "../../util/path"
 import { toHast } from "mdast-util-to-hast"
 import { toHtml } from "hast-util-to-html"
 import { capitalize } from "../../util/lang"
 import { PluggableList } from "unified"
+
+function elementHtml(
+  tagName: string,
+  properties: Element["properties"],
+  children: Element["children"] = [],
+): Html {
+  return { type: "html", value: toHtml({ type: "element", tagName, properties, children }) }
+}
+
+function webResource(url: string) {
+  try {
+    const protocol = new URL(url, "https://preview.invalid/").protocol
+    return protocol === "https:" || protocol === "http:"
+  } catch {
+    return false
+  }
+}
 
 export interface Options {
   comments: boolean
@@ -225,11 +249,21 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                 const fp = rawFp?.trim() ?? ""
                 const anchor = rawHeader?.trim() ?? ""
                 const alias: string | undefined = rawAlias?.slice(1).trim()
+                const [linkPath] = fp.split("?", 1)
+                const query = fp.slice(linkPath.length)
+                let decodedPath = linkPath
+                try {
+                  decodedPath = decodeURI(linkPath)
+                } catch {
+                  // Keep invalid encodings unmatched instead of aborting the page.
+                }
+                const slug = slugifyFilePath(decodedPath as FilePath)
 
                 // embed cases
                 if (value.startsWith("!")) {
-                  const ext: string = path.extname(fp).toLowerCase()
-                  const url = slugifyFilePath(fp as FilePath)
+                  const ext: string = path.extname(decodedPath).toLowerCase()
+                  const url = slug + query + anchor
+                  if (!webResource(fp) || !webResource(url)) return SKIP
                   if ([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".webp"].includes(ext)) {
                     const match = wikilinkImageEmbedRegex.exec(alias ?? "")
                     const alt = match?.groups?.alt ?? ""
@@ -247,50 +281,62 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
                       },
                     }
                   } else if ([".mp4", ".webm", ".ogv", ".mov", ".mkv"].includes(ext)) {
-                    return {
-                      type: "html",
-                      value: `<video src="${url}" controls></video>`,
-                    }
+                    return elementHtml("video", { src: url, controls: true })
                   } else if (
                     [".mp3", ".webm", ".wav", ".m4a", ".ogg", ".3gp", ".flac"].includes(ext)
                   ) {
-                    return {
-                      type: "html",
-                      value: `<audio src="${url}" controls></audio>`,
-                    }
+                    return elementHtml("audio", { src: url, controls: true })
                   } else if ([".pdf"].includes(ext)) {
-                    return {
-                      type: "html",
-                      value: `<iframe src="${url}" class="pdf"></iframe>`,
-                    }
+                    return elementHtml("iframe", { src: url, className: ["pdf"] })
                   } else {
-                    const block = anchor
-                    return {
-                      type: "html",
-                      data: { hProperties: { transclude: true } },
-                      value: `<blockquote class="transclude" data-url="${url}" data-block="${block}" data-embed-alias="${alias}"><a href="${
-                        url + anchor
-                      }" class="transclude-inner">Transclude of ${url}${block}</a></blockquote>`,
-                    }
+                    return elementHtml(
+                      "blockquote",
+                      {
+                        className: ["transclude"],
+                        dataUrl: slug,
+                        dataBlock: anchor,
+                        dataEmbedAlias: alias,
+                      },
+                      [
+                        {
+                          type: "element",
+                          tagName: "a",
+                          properties: { href: url, className: ["transclude-inner"] },
+                          children: [{ type: "text", value: "Transclude of " + url }],
+                        },
+                      ],
+                    )
                   }
 
                   // otherwise, fall through to regular link
                 }
 
                 // treat as broken link if slug not in ctx.allSlugs
-                if (opts.disableBrokenWikilinks) {
-                  const slug = slugifyFilePath(fp as FilePath)
-                  const exists = ctx.allSlugs && ctx.allSlugs.includes(slug)
-                  if (!exists) {
-                    return {
-                      type: "html",
-                      value: `<a class=\"internal broken\">${alias ?? fp}</a>`,
-                    }
+                let resolved = fp
+                if (opts.disableBrokenWikilinks && !ctx.allSlugs.includes(slug)) {
+                  const folder = (slug ? slug + "/index" : "index") as FullSlug
+                  const short = slug.includes("/")
+                    ? []
+                    : ctx.allSlugs.filter(
+                        (candidate) =>
+                          simplifySlug(candidate).replace(/\/$/, "").split("/").at(-1) === slug,
+                      )
+                  const target = ctx.allSlugs.includes(folder)
+                    ? folder
+                    : short.length === 1
+                      ? short[0]
+                      : null
+                  if (!target) {
+                    return elementHtml("a", { className: ["internal", "broken"] }, [
+                      { type: "text", value: alias ?? fp },
+                    ])
                   }
+                  resolved = "/" + target + query
                 }
 
                 // internal link
-                const url = fp + anchor
+                const url = resolved + anchor
+                if (!webResource(url)) return SKIP
 
                 return {
                   type: "link",
@@ -311,10 +357,9 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
               highlightRegex,
               (_value: string, ...capture: string[]) => {
                 const [inner] = capture
-                return {
-                  type: "html",
-                  value: `<span class="text-highlight">${inner}</span>`,
-                }
+                return elementHtml("span", { className: ["text-highlight"] }, [
+                  { type: "text", value: inner },
+                ])
               },
             ])
           }
@@ -397,13 +442,17 @@ export const ObsidianFlavoredMarkdown: QuartzTransformerPlugin<Partial<Options>>
         plugins.push(() => {
           return (tree: Root, _file) => {
             visit(tree, "image", (node, index, parent) => {
-              if (parent && index != undefined && videoExtensionRegex.test(node.url)) {
-                const newNode: Html = {
-                  type: "html",
-                  value: `<video controls src="${node.url}"></video>`,
-                }
-
-                parent.children.splice(index, 1, newNode)
+              if (
+                parent &&
+                index != undefined &&
+                videoExtensionRegex.test(node.url) &&
+                webResource(node.url)
+              ) {
+                parent.children.splice(
+                  index,
+                  1,
+                  elementHtml("video", { controls: true, src: node.url }),
+                )
                 return SKIP
               }
             })
