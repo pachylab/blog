@@ -4,12 +4,7 @@ import { readFile } from "node:fs/promises"
 import { load } from "js-yaml"
 import { publication } from "../tools/web/publication.mjs"
 import { previewTarget, gitRoot } from "../tools/web/targets.mjs"
-import {
-  checkSite,
-  cliAccountUnavailable,
-  describeCliFailure,
-  publishPreview,
-} from "../tools/web/vercel-ci/deploy.mjs"
+import { checkSite, createPreviewApi, publishPreview } from "../tools/web/vercel-ci/deploy.mjs"
 
 const sha = "a".repeat(40)
 const previousSha = "b".repeat(40)
@@ -245,62 +240,61 @@ test("the staged URL can be checked when the CMS session only accepts the stable
   )
 })
 
-test("CLI failure reports the exit code and sanitized stderr", () => {
-  const token = "example% token"
-  const result = describeCliFailure(
-    "deploy .",
-    {
-      code: 1,
-      stderr:
-        "\x1b[31mError: 403 Forbidden\x1b[0m\nAuthorization: Bearer arbitrary-value\n" +
-        "VERCEL_TOKEN=" +
-        encodeURIComponent(token) +
-        "\n" +
-        "token=" +
-        token +
-        "\nSet-Cookie: session=private-value\n::warning::unsafe command",
+test("the API-only publisher pins the alias and keeps credentials out of URLs", async () => {
+  const calls = []
+  const api = createPreviewApi({
+    token: "fixture-value",
+    request: async (url, options) => {
+      calls.push([new URL(url), options])
+      return Response.json(candidate)
     },
-    [token],
-  )
-  assert.match(result, /exit 1, type: authorization/)
-  assert.match(result, /stderr:\n  \| Error: 403 Forbidden/)
-  assert.match(result, /\n  \| ::warning::unsafe command/)
-  for (const secret of [
-    token,
-    encodeURIComponent(token),
-    "arbitrary-value",
-    "private-value",
-    "\x1b",
-  ]) {
-    assert.ok(!result.includes(secret))
-  }
-})
-
-test("CLI failure reads structured stdout and reports spawn failures", () => {
-  const result = describeCliFailure("deploy .", {
-    code: 2,
-    stdout: JSON.stringify({
-      status: "error",
-      reason: "invalid_target",
-      message: "Unknown environment preview",
-      next: { token: "must-not-be-logged" },
-    }),
   })
-  assert.match(result, /exit 2, type: invalid_target/)
-  assert.match(result, /Unknown environment preview/)
-  assert.doesNotMatch(result, /must-not-be-logged/)
-  assert.match(describeCliFailure("alias set", { code: "ENOENT" }), /ENOENT, type: process/)
+  assert.equal((await api.lookup(host)).id, candidate.id)
+  assert.equal((await api.lookup(candidate.id)).id, candidate.id)
+  await api.assign(candidate)
+  assert.deepEqual(
+    calls.map(([url, options]) => [url.origin, url.pathname, options.method]),
+    [
+      ["https://api.vercel.com", "/v13/deployments/" + host, "GET"],
+      ["https://api.vercel.com", "/v13/deployments/" + candidate.id, "GET"],
+      ["https://api.vercel.com", "/v2/deployments/" + candidate.id + "/aliases", "POST"],
+    ],
+  )
+  for (const [url, options] of calls) {
+    assert.equal(url.searchParams.size, 1)
+    assert.ok(url.searchParams.get("teamId"))
+    assert.doesNotMatch(url.href, /fixture-value/)
+    assert.equal(options.headers.Authorization, "Bearer fixture-value")
+    assert.equal(options.redirect, "error")
+  }
+  assert.deepEqual(JSON.parse(calls[2][1].body), { alias: host })
+  assert.throws(() => api.lookup("https://other.invalid"), /Unexpected Preview lookup target/)
+  assert.throws(() => api.assign({ ...candidate, target: "production" }))
+  assert.equal(calls.length, 3)
 })
 
-test("only the CLI startup account lookup error enables the project API retry", () => {
-  const startupError = {
-    code: 1,
-    stderr: "Error: Not able to load user because of unexpected error: User not found. (404)",
-  }
-  assert.ok(cliAccountUnavailable(startupError))
-  assert.match(describeCliFailure("deploy .", startupError), /exit 1, type: account-lookup/)
-  assert.ok(!cliAccountUnavailable({ stderr: "Error: Deployment not found (404)" }))
-  assert.ok(!cliAccountUnavailable({ stderr: "Error: Could not deploy: User not found (404)" }))
+test("API failure reports only the HTTP status, not provider response details", async () => {
+  const api = createPreviewApi({
+    token: "fixture-value",
+    request: async () => Response.json({ error: { message: "private-value" } }, { status: 403 }),
+  })
+  await assert.rejects(api.lookup(host), (error) => {
+    assert.equal(error.message, "Vercel project API request failed (HTTP 403).")
+    assert.doesNotMatch(error.message, /private-value|fixture-value/)
+    return true
+  })
+})
+
+test("a rollback that does not restore the previous alias is reported as a failure", async () => {
+  let pointed = current
+  const { args } = fixture({
+    lookup: async () => pointed,
+    checkSite: async (domain) => domain !== host,
+    assign: async (deployment) => {
+      if (deployment.id === candidate.id) pointed = candidate
+    },
+  })
+  await assert.rejects(publishPreview(args), /previous alias could not be restored/)
 })
 
 test("the alias gate requires both configured robots directives", async () => {
