@@ -282,6 +282,7 @@ export function renderAdminPage({
               <a id="actions-link" hidden>GitHub Actions</a>
               <a id="deployment-link" hidden>Vercel 배포 확인</a>
               <a id="published-link" hidden>발행한 글 열기</a>
+              <button type="button" id="open-published-edit" hidden>기존 글 이어서 수정</button>
               <button type="button" id="check-publication">상태 새로고침</button>
             </div>
           </section>
