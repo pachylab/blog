@@ -12,7 +12,7 @@ import { verifyBlog } from "../verification/public-domain.mjs"
 const execFile = promisify(execFileCallback)
 const projectId = "prj_DmUCWr2Teq6TRdkz58S4eSVrC4CE"
 const teamId = "team_cmRjT0RVd4OCy3A6wiAfkldA"
-const alias = new URL(productionTarget.adminOrigin).hostname
+const alias = new URL(productionTarget.legacyAdminOrigin).hostname
 const shaPattern = /^[a-f0-9]{40}$/
 const idPattern = /^dpl_[A-Za-z0-9]+$/
 const urlPattern = /^pachylab-blog-preview-[a-z0-9-]+-pachylab\.vercel\.app$/
