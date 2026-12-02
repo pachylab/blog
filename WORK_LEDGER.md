@@ -1,5 +1,15 @@
 # 작업 원장
 
+## 블로그 통합 U04~U05
+
+통합 브랜치 `codex/unify-blog-production`의 시작 SHA는 `763c638cb646ee04dbc48ff18f4eee275896ecd2`다. v4 기준 `bdf773754fddb49d50314f6646255fdc16b5899b`는 이 후보의 조상(45개 커밋 차이)이며 기존 콘텐츠 파일의 수정·삭제는 없다.
+
+- U01~U03: PASS (Git 비교 및 통합 브랜치 생성).
+- U04~U05: READY_FOR_REVIEW (코드 후보). CMS 발행 판정은 Vercel Production 작업과 실제 병합 SHA 및 글 URL을 요구한다. 검사 전용 브랜치 실행과 보호된 v4 전용 staging/promote/rollback 경로를 추가한다. Pages는 호환성 배포로 유지한다.
+- U06~U11: NOT_RUN. 운영 환경의 토큰·보호 규칙, OAuth, 실제 Vercel provider metadata, staging 및 원격 브라우저 검증과 개인 도메인 전환은 후속 게이트다.
+- 기존 운영 브랜치, 현재 Production 배포 및 DNS는 변경하지 않는다. [통합 운영 절차](docs/operations/DEPLOYMENT.md#u04u05-운영-통합-후보-미출시)를 따른다.
+
+
 Vercel 정식 주소용 출시 후보는 검증된 미리보기 `a1847a276fdb698ffdf49428e7955de479b2ce49`를 기준으로 한다. 운영 산출물의 19개 경로와 대표 URL을 390px·1440px에서 확인했다. 테스트 글과 소유 JPG는 출시 브랜치에서 초안 처리했으며 미리보기 원본은 보존했다. 자동 테스트 136개가 통과했다. 교체 전 Vercel Production은 `dpl_9CaK3NUWseCWTBs7cyPzJte6JVpL`이다.
 
 검증 기록은 2026-12-02 KST까지 반영한다. W01 개발 기준은 `301446fcf941411212d9e0337a2659486e277938`, W02 문서 브랜치의 원본은 `9988efdf1d148abdbd646fba61db5a6bd8d43685`, 운영 `v4` 기준은 `bdf773754fddb49d50314f6646255fdc16b5899b`다.

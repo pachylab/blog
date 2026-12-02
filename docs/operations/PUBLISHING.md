@@ -8,4 +8,4 @@ Preview에서 글을 발행할 때는 W03의 작성, 미리보기, 저장·배�
 - **Build Pages candidate**와 **Build Quartz preview**는 각각 Pages 후보와 미리보기 Quartz 빌드다. 의존성 설치, Vercel 배포, 배포 후 브라우저 검사는 별도 단계로 표시한다.
 - 검사나 배포가 실패해도 저장된 커밋을 열어 내용을 확인할 수 있다. 원인을 수정해 저장하거나, 일시적 실패라면 해당 Actions 실행을 다시 시도하고 **상태 새로고침**을 누른다.
 
-운영은 별도 승인 이후 Production CMS의 검토 PR → release-check → 소유자 검토·병합 → Pages 동일 SHA 배포 → 실제 URL 확인 순서다. 운영 보호 규칙 및 설정은 [배포 가이드](DEPLOYMENT.md)를 따른다.
+운영 통합 후보는 별도 승인 이후 Production CMS의 검토 PR → release-check → 소유자 검토·병합 → Vercel Production 스테이징·검증·승격 → 실제 URL 및 SHA 확인 순서다. Pages는 이전 주소 정리 전까지 별도로 같은 SHA를 배포하며 운영 발행 성공 판정에는 사용하지 않는다. 운영 보호 규칙 및 설정은 [배포 가이드](DEPLOYMENT.md)를 따른다.

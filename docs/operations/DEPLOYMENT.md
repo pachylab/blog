@@ -1,5 +1,17 @@
 # 배포 및 운영 출시 가이드
 
+## U04~U05 운영 통합 후보 (미출시)
+
+이 절이 아래의 기존 Pages 중심 운영 절차보다 우선하는 통합 후보 명세다. 운영 브랜치는 기존 `v4`를 유지하며, CMS는 보호된 `v4` 대상 PR을 생성한다. Vercel Production이 유일한 발행 성공 판정 대상이다. 현재 Vercel 기본 호스트를 유지하고 개인 도메인·OAuth·canonical URL·Pages 이전은 후속 U06~U09에서 처리한다.
+
+- `release-check`는 비밀 없이 검사, 테스트, Vercel Production 모의 빌드와 Pages 빌드를 수행한다. 통합 브랜치 push와 v4 대상 PR은 검사만 실행한다.
+- `deploy-production`은 보호된 v4의 현재 SHA에 한정한다. 소유자는 Actions 환경 `pachylab-production`을 생성하고 배포 브랜치를 v4로 제한하며, 가능한 경우 필수 검토자를 지정한다. 프로젝트 범위 `VERCEL_TOKEN`은 이 환경에 직접 등록한다. Preview 토큰을 자동 복사하거나 노출하지 않는다.
+- 기존 CLI 계정 조회 문제를 고려해 고정된 Vercel 클라이언트로 정확한 Git archive를 업로드한다. Production 자동 도메인 할당을 끈 상태에서 후보를 생성하고 현재 alias 불변, provider metadata, SHA, 홈 및 CMS를 검사한 후 승격한다. 승격 뒤 실패 시 현재 alias가 해당 후보일 때만 직전 배포로 복구한다. 비동기 승격 상태가 불명확하면 관리자 확인이 필요하다.
+- 운영 CMS의 Production 환경 변수와 GitHub App 설정이 필요하다. 고유 스테이징 주소에 보호가 걸려 있으면 무단 우회하지 않고 실패하도록 한다. API가 Git 메타데이터를 실제 빌드·함수에 전달하는지, staging 설정이 적용되는지는 실제 격리 검증 전까지 미확인이다.
+- 기존 Pages를 삭제하지 않는다. 기존 사이트와 운영 도메인을 교체하는 병합·출시는 별도 G8/U11 승인 및 실제 검증 후 진행한다.
+- U04~U05의 자동 검사는 통합 브랜치 Actions에서 실행한다. 운영 시크릿, 운영 배포, 브라우저 및 OAuth 실계정 테스트는 미실행이다.
+
+
 - [Vercel 정식 블로그](https://pachylab-blog-preview.vercel.app/)는 루트에서 `/blog/`로 연결된다. 이 출시 브랜치의 커밋을 기존 프로젝트의 Production에 배포하고 `/blog/build-version.json`을 해당 커밋과 대조한다. 아래 GitHub Pages 및 `v4` 절차는 별도의 배포 경로다.
 - [개발 미리보기](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/)와 [편집기 체험](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin-demo)은 계속 사용할 수 있다.
 - [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 관리자 글·이미지 저장과 자동 배포 복구를 확인했으며, 수정·재발행과 로그아웃을 실계정으로 확인할 차례다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.

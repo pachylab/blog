@@ -25,13 +25,44 @@ async function servedPage(origin, path, sha, request, resolveRoute) {
   }
 }
 
-async function productionFailure(api, run) {
-  const id = Number(run.id)
-  const attempt = run.run_attempt ? "/attempts/" + Number(run.run_attempt) : ""
-  const { jobs } = await api(gitRoot + "/actions/runs/" + id + attempt + "/jobs?per_page=100")
-  return jobs?.find((job) => job.name === "release-check")?.conclusion === "success"
-    ? "deploymentFailed"
-    : "buildFailed"
+async function productionState(api, target, run, sha, path, request, resolveRoute) {
+  // Pages is a temporary compatibility deployment, not the publication authority.
+  const { jobs } = await api(
+    gitRoot + "/actions/runs/" + Number(run.id) + "/jobs?filter=all&per_page=100",
+  )
+  const latest = [...(jobs ?? [])].sort((a, b) => b.id - a.id)
+  const build = latest.find((job) => job.name === "release-check")
+  const deploy = latest.find((job) => job.name === "deploy-production")
+  if (build?.conclusion && build.conclusion !== "success")
+    return { state: await pendingState(api, target, sha, "buildFailed") }
+  if (!deploy) {
+    return {
+      state: await pendingState(
+        api,
+        target,
+        sha,
+        run.status === "completed" ? "unconfirmed" : "building",
+      ),
+    }
+  }
+  if (deploy.status !== "completed") return { state: "deploying" }
+  if (deploy.conclusion !== "success") {
+    const missing = deploy.steps?.find((step) => step.name === "Require production credentials")
+    return {
+      state: await pendingState(
+        api,
+        target,
+        sha,
+        missing?.conclusion === "failure" ? "credentialsRequired" : "deploymentFailed",
+      ),
+    }
+  }
+  if (build?.conclusion !== "success") return { state: "unconfirmed" }
+  return (
+    (await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
+      state: await pendingState(api, target, sha, "deploying"),
+    }
+  )
 }
 
 async function pendingState(api, target, sha, fallback) {
@@ -173,14 +204,8 @@ export async function publication(api, input, target, request = fetch, resolveRo
       ...(await previewState(api, target, run, sha, path, request, resolveRoute)),
     }
   }
-  if (run.status !== "completed") return { ...result, state: "building" }
-  if (run.conclusion !== "success") {
-    return { ...result, state: await productionFailure(api, run) }
-  }
   return {
     ...result,
-    ...((await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
-      state: await pendingState(api, target, sha, "deploying"),
-    }),
+    ...(await productionState(api, target, run, sha, path, request, resolveRoute)),
   }
 }

@@ -12,7 +12,8 @@ import { deploymentTarget, pagesOrigin, productionTarget } from "./targets.mjs"
 const pages = process.argv[2] === "--pages"
 const production = process.env.VERCEL_ENV === "production"
 const target = pages || production ? productionTarget : deploymentTarget(process.env)
-if (!target) throw new Error("The CMS deployment target and Git branch do not match.")
+if (!target || (production && process.env.VERCEL_GIT_COMMIT_REF !== productionTarget.branch))
+  throw new Error("The CMS deployment target and Git branch do not match.")
 
 let revision = pages ? process.env.GITHUB_SHA : process.env.VERCEL_GIT_COMMIT_SHA
 if (target.mode === "preview" && process.env.PACHYLAB_PREVIEW_REVISION !== undefined) {
@@ -42,11 +43,11 @@ if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
 
 const output = pages ? "public" : "public/blog"
 const host = new URL(pages ? pagesOrigin : target.blogOrigin).host
-const encodedDates = process.env.PACHYLAB_PREVIEW_GIT_DATES
+const encodedDates = production
+  ? process.env.PACHYLAB_PRODUCTION_GIT_DATES
+  : process.env.PACHYLAB_PREVIEW_GIT_DATES
 const archiveDates =
-  !pages && target.mode === "preview" && encodedDates !== undefined
-    ? readArchiveDates(encodedDates, revision)
-    : undefined
+  !pages && encodedDates !== undefined ? readArchiveDates(encodedDates, revision) : undefined
 const staging = await mkdtemp(join(tmpdir(), "pachylab-content-"))
 try {
   const directory = join(staging, "input")

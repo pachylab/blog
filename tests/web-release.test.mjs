@@ -225,11 +225,12 @@ test("production records one content commit and retries a PR request without mov
   assert.equal(createRefs, 1)
 })
 
-test("Pages status uses the merged SHA and requires the actual article to be served", async () => {
+test("Production status uses the merged SHA and requires the actual article to be served", async () => {
   const input = { sha: proposed, path: file, review: "9", reviewRef }
   let record = pull()
   let finish = "success"
   let build = "success"
+  let deploy = "success"
   let served = proposed
   let found = true
   async function api(path) {
@@ -246,7 +247,14 @@ test("Pages status uses the merged SHA and requires the actual article to be ser
       }
     }
     if (path.startsWith(gitRoot + "/actions/runs/21/jobs?"))
-      return { jobs: [{ name: "release-check", conclusion: build }] }
+      return {
+        jobs: [
+          { id: 1, name: "release-check", status: "completed", conclusion: build },
+          ...(deploy
+            ? [{ id: 2, name: "deploy-production", status: "completed", conclusion: deploy }]
+            : []),
+        ],
+      }
     if (path === ref()) return { object: { sha: merged } }
     assert.fail(path)
   }
@@ -267,6 +275,11 @@ test("Pages status uses the merged SHA and requires the actual article to be ser
   found = false
   assert.equal((await publication(api, input, productionTarget, get)).state, "deploymentFailed")
   finish = "failure"
+  found = true
+  assert.equal((await publication(api, input, productionTarget, get)).state, "published")
+  deploy = null
+  assert.equal((await publication(api, input, productionTarget, get)).state, "unconfirmed")
+  deploy = "failure"
   assert.equal((await publication(api, input, productionTarget, get)).state, "deploymentFailed")
   build = "failure"
   assert.equal((await publication(api, input, productionTarget, get)).state, "buildFailed")

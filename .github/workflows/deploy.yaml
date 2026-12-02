@@ -1,4 +1,4 @@
-name: Deploy Quartz site to GitHub Pages
+name: Verify and deploy Pachylab production
 
 on:
   pull_request:
@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - v4
+      - codex/unify-blog-production
 
 permissions:
   contents: read
@@ -33,6 +34,12 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - name: Build Quartz for Vercel production
+        env:
+          VERCEL_ENV: production
+          VERCEL_GIT_COMMIT_REF: v4
+          VERCEL_GIT_COMMIT_SHA: ${{ github.sha }}
+        run: npm run web:build
       - name: Build Quartz for Pages
         run: npm run web:pages
 
@@ -67,3 +74,40 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-production:
+    name: deploy-production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v4' && github.repository == 'pachylab/blog' && github.repository_id == '1247492506'
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    environment: pachylab-production
+    permissions:
+      contents: read
+    concurrency:
+      group: pachylab-blog-production
+      cancel-in-progress: false
+    steps:
+      - name: Require production credentials
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::Configure a project-scoped VERCEL_TOKEN in pachylab-production."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.16.0
+      - name: Install pinned Vercel deployment dependencies
+        run: npm ci --prefix tools/web/vercel-ci --ignore-scripts --no-audit --no-fund
+      - name: Stage, verify and promote production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: node tools/web/vercel-ci/production.mjs
