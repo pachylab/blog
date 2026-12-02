@@ -17,18 +17,30 @@ test("both hosting paths use the official canonical URLs", () => {
   assert.ok(!canonicalMetadata(html, sitemap, rss.replace(url, pagesOrigin + "/blog/")))
 })
 
-test("official host checks SHA, indexing and the separate administrator boundary", async () => {
+test("official host checks SHA, indexing and exact OAuth callback origin", async () => {
   let indexing = true
-  let enabled = false
+  let enabled = true
+  let callbackOrigin = productionTarget.blogOrigin
   let revision = sha
   const request = async (input) => {
-    const path = new URL(input).pathname
+    const url = new URL(input)
+    const path = url.pathname
     if (path.endsWith("build-version.json")) return Response.json({ revision })
     if (path.endsWith("sitemap.xml")) return new Response(sitemap)
     if (path.endsWith("index.xml")) return new Response(rss)
     if (path === "/api/admin") {
+      if (url.searchParams.get("action") === "login") {
+        const query = new URLSearchParams({
+          redirect_uri: callbackOrigin + "/api/admin",
+          code_challenge_method: "S256",
+        })
+        return new Response(null, {
+          status: 303,
+          headers: { Location: "https://github.com/login/oauth/authorize?" + query },
+        })
+      }
       return Response.json(
-        enabled ? { authorized: false } : { error: "설정된 관리자 주소에서 접속하세요." },
+        { enabled, authorized: false, mode: "production" },
         { status: enabled ? 200 : 403 },
       )
     }
@@ -40,9 +52,12 @@ test("official host checks SHA, indexing and the separate administrator boundary
   assert.ok(!(await probeBlog(origin, sha, true, request)))
   assert.ok(await probeBlog(origin, sha, false, request))
   indexing = true
-  enabled = true
-  assert.ok(!(await probeBlog(origin, sha, true, request)))
   enabled = false
+  assert.ok(!(await probeBlog(origin, sha, true, request)))
+  enabled = true
+  callbackOrigin = productionTarget.legacyAdminOrigin
+  assert.ok(!(await probeBlog(origin, sha, true, request)))
+  callbackOrigin = productionTarget.blogOrigin
   revision = "b".repeat(40)
   assert.ok(!(await probeBlog(origin, sha, true, request)))
 })

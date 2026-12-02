@@ -1,5 +1,10 @@
 # 작업 원장
 
+## 관리자 도메인 운영 반영 및 CMS 통합 검증
+
+- PR #10의 운영 SHA `c21e1405c4e489429a9916a9ba98dd150d7f1546`에서 [배포 및 세 주소 검증](https://github.com/pachylab/blog/actions/runs/46850085103)이 통과했다. 운영 GitHub App callback 추가는 사용자 확인이며 실제 OAuth 로그인 완료는 별도 검증 대상이다.
+- 공식 관리자 주소와 Vercel 호환 주소의 호스트별 인증을 보존하면서 PR #9를 최신 v4와 통합한다. 직전 CI 형식 검사에서 실패한 네 파일에는 실제 Prettier 진단의 패치를 반영했다. 통합 후보의 전체 검사 및 실계정 발행은 아직 미완료다.
+
 ## CMS 미발행 브랜치 연동 후보
 
 - 사용자 요청에 따라 공개 저장소 내 미발행 전용 브랜치 `cms/private-notes`와 `private-notes/`를 생성했다. 초기 SHA는 `37fc473f98be8cc7222b6e03c8ae6c73f76443be`다. GitHub 원문 열람 가능성을 수용한 블로그 미발행 보관이며 접근 제한 기능이 아니다.

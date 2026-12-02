@@ -23,7 +23,9 @@ async function snapshot(api) {
   const record = await store.snapshot()
   if (
     record.entries.get(directory)?.type !== "tree" ||
-    [...record.entries.keys()].some((path) => path !== directory && !path.startsWith(directory + "/"))
+    [...record.entries.keys()].some(
+      (path) => path !== directory && !path.startsWith(directory + "/"),
+    )
   ) {
     throw new CmsError(503, "미발행 전용 브랜치의 구조를 확인하세요.")
   }
@@ -149,7 +151,10 @@ export async function savePrivateNote(api, input, now = Date.now()) {
     input.tags.some((tag) => typeof tag !== "string" || tag.length > 48) ||
     (input.path != null && (!validNote(input.path) || !input.revision))
   ) {
-    throw new ContentValidationError(400, "미발행 글의 제목, 본문, 태그 및 공개 저장 안내를 확인하세요.")
+    throw new ContentValidationError(
+      400,
+      "미발행 글의 제목, 본문, 태그 및 공개 저장 안내를 확인하세요.",
+    )
   }
   const state = await snapshot(api)
   draftVersion(state, root, input.privateRevision)
@@ -159,8 +164,17 @@ export async function savePrivateNote(api, input, now = Date.now()) {
   const post = path.split("/").at(-1).slice(0, -3)
   const metadata = {}
   const keys = [
-    "description", "type", "status", "created", "published", "series",
-    "listing", "aliases", "order", "seriesOrder", "references",
+    "description",
+    "type",
+    "status",
+    "created",
+    "published",
+    "series",
+    "listing",
+    "aliases",
+    "order",
+    "seriesOrder",
+    "references",
   ]
   for (const key of keys) {
     if (Object.hasOwn(input.metadata ?? {}, key)) metadata[key] = input.metadata[key]

@@ -77,10 +77,10 @@ async function json(req) {
 }
 
 export function createAdmin({ env = process.env, request = fetch, now = Date.now } = {}) {
-  const config = readConfig(env)
   const target =
     deploymentTarget(env) ?? (env.VERCEL_ENV === "production" ? productionTarget : previewTarget)
   return async function admin(req, res) {
+    const config = readConfig(env, req.headers.host)
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("X-Content-Type-Options", "nosniff")
     res.setHeader("Referrer-Policy", "no-referrer")
@@ -144,9 +144,10 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         if (req.method === "POST" && ["private-save", "private-delete"].includes(action)) {
           const input = await json(req)
           await verifyWriter(api, session, config)
-          const result = action === "private-save"
-            ? await savePrivateNote(api, input, now())
-            : await deletePrivateNote(api, input)
+          const result =
+            action === "private-save"
+              ? await savePrivateNote(api, input, now())
+              : await deletePrivateNote(api, input)
           return respond(res, 200, result)
         }
       }

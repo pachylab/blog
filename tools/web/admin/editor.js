@@ -344,7 +344,11 @@ export function startEditor(api, { demo = false } = {}) {
   async function persistPrivate() {
     if (!isPrivate()) throw new Error("비공개 범위를 선택하세요.")
     const oldKey = draftKey(privateId ? "private:" + privateId : currentPath)
-    if (production && !confirm("블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?")) return
+    if (
+      production &&
+      !confirm("블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?")
+    )
+      return
     privateId ??= crypto.randomUUID()
     dirty = true
     persistDraft()
@@ -365,7 +369,9 @@ export function startEditor(api, { demo = false } = {}) {
       // The explicit draft save already succeeded.
     }
     field("discard-draft").hidden = true
-    field("draft-status").textContent = production ? "GitHub 미발행 브랜치에 저장했습니다." : "이 브라우저에 저장했습니다."
+    field("draft-status").textContent = production
+      ? "GitHub 미발행 브랜치에 저장했습니다."
+      : "이 브라우저에 저장했습니다."
     say(production ? "미발행 저장 완료. 운영 블로그는 변경하지 않았습니다." : "비공개 저장 완료.")
     await refreshPrivate()
   }
@@ -485,9 +491,18 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       sessionStorage.setItem(
         draftKey(privateId ? "private:" + privateId : currentPath),
-        JSON.stringify({ ...payload(), privateId, privateRevision, images: undefined, attachments: images }),
+        JSON.stringify({
+          ...payload(),
+          privateId,
+          privateRevision,
+          images: undefined,
+          attachments: images,
+        }),
       )
-      sessionStorage.setItem(activeKey, JSON.stringify(privateId ? "private:" + privateId : currentPath ?? "new"))
+      sessionStorage.setItem(
+        activeKey,
+        JSON.stringify(privateId ? "private:" + privateId : (currentPath ?? "new")),
+      )
       pendingDraft = false
       field("draft-status").textContent = "이 탭에 임시 저장했습니다."
       field("discard-draft").hidden = false
@@ -1227,9 +1242,12 @@ export function startEditor(api, { demo = false } = {}) {
   field("discard-draft").addEventListener("click", () =>
     run(async () => {
       if (!confirm("이 탭의 임시 글을 삭제할까요?")) return
-      const original = privateId && production && privateRevision
-        ? await api("private-note", { query: { id: privateId } })
-        : currentPath ? await api("note", { query: { path: currentPath } }) : undefined
+      const original =
+        privateId && production && privateRevision
+          ? await api("private-note", { query: { id: privateId } })
+          : currentPath
+            ? await api("note", { query: { path: currentPath } })
+            : undefined
       sessionStorage.removeItem(draftKey(privateId ? "private:" + privateId : currentPath))
       sessionStorage.removeItem(activeKey)
       populate(original)

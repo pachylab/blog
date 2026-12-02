@@ -14,7 +14,8 @@ import { fixtureRegistryBlob } from "./helpers/content-registry.mjs"
 
 const id = "d7eabfe0-57c0-4b2c-bf48-3f0b2d323b45"
 const root = "private-notes/" + id
-const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgCrn3HwAD5AI8m8jpWgAAAABJRU5ErkJggg=="
 const hash = (value) => createHash("sha1").update(JSON.stringify(value)).digest("hex")
 const publicHead = "a".repeat(40)
 const publicTree = "b".repeat(40)
@@ -84,12 +85,19 @@ function fixture() {
     }
     if (path === gitRoot + "/git/trees") {
       const entries = new Map(
-        trees.get(data.base_tree).filter((entry) => entry.type === "blob").map((entry) => [entry.path, entry]),
+        trees
+          .get(data.base_tree)
+          .filter((entry) => entry.type === "blob")
+          .map((entry) => [entry.path, entry]),
       )
       for (const file of data.tree) {
         assert.ok(file.path.startsWith(root + "/"))
         if (file.sha === null) entries.delete(file.path)
-        else entries.set(file.path, { ...file, size: Buffer.from(blobs.get(file.sha), "base64").length })
+        else
+          entries.set(file.path, {
+            ...file,
+            size: Buffer.from(blobs.get(file.sha), "base64").length,
+          })
       }
       return { sha: tree([...entries.values()]) }
     }
@@ -108,7 +116,13 @@ function fixture() {
     }
     assert.fail(method + " " + path)
   }
-  return { api, writes, reject: () => { reject = true } }
+  return {
+    api,
+    writes,
+    reject: () => {
+      reject = true
+    },
+  }
 }
 
 test("unpublished draft round trips Markdown and original attachment on the dedicated branch", async () => {
@@ -123,10 +137,16 @@ test("unpublished draft round trips Markdown and original attachment on the dedi
   assert.equal(opened.visibility, "private")
   assert.equal(f.writes.filter((write) => write.method === "PATCH").length, 1)
   assert.ok(!f.writes.some((write) => write.path.includes("/heads/v4")))
-  const next = await savePrivateNote(f.api, { ...payload, privateRevision: saved.revision, images: [] }, 200)
+  const next = await savePrivateNote(
+    f.api,
+    { ...payload, privateRevision: saved.revision, images: [] },
+    200,
+  )
   assert.notEqual(next.revision, saved.revision)
   assert.deepEqual((await openPrivateNote(f.api, id)).attachments, [])
-  await assert.rejects(savePrivateNote(f.api, { ...payload, privateRevision: saved.revision }), { status: 409 })
+  await assert.rejects(savePrivateNote(f.api, { ...payload, privateRevision: saved.revision }), {
+    status: 409,
+  })
   await deletePrivateNote(f.api, { privateId: id, privateRevision: next.revision })
   assert.deepEqual(await listPrivateNotes(f.api), [])
 })
@@ -148,7 +168,11 @@ test("concurrent ref update does not replace the stored draft", async () => {
   const saved = await savePrivateNote(f.api, payload, 100)
   f.reject()
   await assert.rejects(
-    savePrivateNote(f.api, { ...payload, privateRevision: saved.revision, markdown: "replacement" }, 200),
+    savePrivateNote(
+      f.api,
+      { ...payload, privateRevision: saved.revision, markdown: "replacement" },
+      200,
+    ),
     { status: 409 },
   )
   assert.equal((await openPrivateNote(f.api, id)).markdown, payload.markdown)
