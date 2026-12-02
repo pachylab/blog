@@ -147,6 +147,7 @@ export async function checkPublishedTree(t, files, post, expectedImage) {
   const html = await readFile(path.join(work, "public", route), "utf8")
   const article = html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)?.[1]
   assert.ok(article)
+  assert.doesNotMatch(html, /class="research-history"|GitHub에서 수정 이력 보기/)
   assert.match(article, /<h2\b[^>]*>[\s\S]*?제목/)
   assert.match(article, /첫째 줄<br\s*\/?>(?:\s*)Second line\./)
   assert.match(article, /soft continuation\s+같은 문단입니다\./)

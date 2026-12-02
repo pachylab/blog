@@ -15,8 +15,6 @@ import {
   documentTypeLabel,
   publicCategories,
 } from "../util/publicContent"
-import { repositoryContentPath, stagedContentOrigin } from "../util/contentProvenance"
-import { registry } from "../../tools/content/registry.mjs"
 
 const DefaultTitle = ArticleTitle()
 const DefaultFolder = FolderContent()
@@ -219,21 +217,7 @@ export const ResearchSources: QuartzComponent = ({ fileData }) => {
         (reference): reference is string => typeof reference === "string" && !!reference.trim(),
       )
     : []
-  const from = fileData.relativePath
-  const origin = stagedContentOrigin(from)
-  const physicalPath = from && repositoryContentPath(from)
-  const source = origin && registry.sources.find(({ id }) => id === origin.sourceId)
-  const revision = origin?.revision
-  const history =
-    source && physicalPath && revision && /^[a-f0-9]{40}$/.test(revision)
-      ? "https://github.com/" +
-        source.repository +
-        "/commits/" +
-        revision +
-        "/" +
-        physicalPath.split("/").map(encodeURIComponent).join("/")
-      : undefined
-  if (!bibliography.length && !history) return null
+  if (!bibliography.length) return null
   return (
     <div class="research-sources">
       {bibliography.length > 0 && (
@@ -250,11 +234,6 @@ export const ResearchSources: QuartzComponent = ({ fileData }) => {
             })}
           </ol>
         </section>
-      )}
-      {history && (
-        <a class="research-history" href={history}>
-          GitHub에서 수정 이력 보기
-        </a>
       )}
     </div>
   )

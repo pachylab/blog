@@ -100,7 +100,9 @@ export async function reviewStatus(api, target, number, ref) {
     throw new CmsError(404, "블로그 운영 검토 요청을 찾을 수 없습니다.")
   }
   const review = reviewUrl(pull.number)
-  if (pull.merged === true) return { review, sha: safeSha(pull.merge_commit_sha) }
+  if (pull.merged === true) {
+    return { review, sha: safeSha(pull.merge_commit_sha), headSha: safeSha(pull.head.sha) }
+  }
   if (pull.state !== "open") return { review, state: "reviewClosed" }
   if (autoReviewPattern.test(ref)) {
     if (pull.mergeable_state === "behind") return { review, state: "reviewBehind" }

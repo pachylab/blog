@@ -1,6 +1,7 @@
 import { markdownInput } from "./markdown-input.js"
 import { templateManagement } from "./templates.js"
 import { structureManagement } from "./structure.js"
+import { reconcileReview } from "./publication-edit.js"
 import {
   deletePrivate,
   listPrivate,
@@ -164,6 +165,9 @@ export function startEditor(api, { demo = false } = {}) {
   let searchRequest
   let latest
   let lastPublication
+  let pendingReview = null
+  let mergedReceipt = null
+  let recoveryPath = null
   let production = false
   let privateId = null
   let privateRevision = null
@@ -283,7 +287,7 @@ export function startEditor(api, { demo = false } = {}) {
         ? "운영 자동 발행"
         : "GitHub 저장 및 발행 요청"
     field("commit").disabled = demo || (!local && openedNote?.editable === false)
-    field("check-slug").hidden = demo || local || Boolean(currentPath)
+    field("check-slug").hidden = demo || local || Boolean(currentPath || pendingReview)
     field("new-private").hidden = demo
     field("apply-slug").hidden = true
     field("slug-status").textContent = ""
@@ -393,6 +397,9 @@ export function startEditor(api, { demo = false } = {}) {
     clearTimeout(draftTimer)
     form.reset()
     openedNote = data
+    pendingReview = data?.pendingReview ?? null
+    recoveryPath = null
+    if (pendingReview) lastPublication = pendingReview
     privateId = data?.privateId ?? null
     privateRevision = data?.privateRevision ?? null
     field("visibility").value =
@@ -455,11 +462,15 @@ export function startEditor(api, { demo = false } = {}) {
       .filter(Boolean)
       .join(" · ")
     body.reset(data?.markdown ?? "")
-    const locked = Boolean(currentPath) || images.length > 0
+    const locked = Boolean(currentPath || pendingReview) || images.length > 0
     category.disabled = locked
     field("subcategory").readOnly = locked
     field("slug").readOnly = locked
-    field("editor-heading").textContent = currentPath ? "글 수정" : "새 글 작성"
+    field("editor-heading").textContent = pendingReview
+      ? "발행 요청한 글"
+      : currentPath
+        ? "글 수정"
+        : "새 글 작성"
     field("discard-draft").hidden = !data?.localDraft
     field("remove-images").hidden = images.length === 0
     field("document-structure").hidden =
@@ -486,8 +497,8 @@ export function startEditor(api, { demo = false } = {}) {
     schedulePreview(0)
   }
 
-  function persistDraft() {
-    if (!dirty) return true
+  function persistDraft(force = false) {
+    if (!dirty && !force) return true
     try {
       sessionStorage.setItem(
         draftKey(privateId ? "private:" + privateId : currentPath),
@@ -495,6 +506,7 @@ export function startEditor(api, { demo = false } = {}) {
           ...payload(),
           privateId,
           privateRevision,
+          pendingReview,
           images: undefined,
           attachments: images,
         }),
@@ -537,6 +549,7 @@ export function startEditor(api, { demo = false } = {}) {
     const saved = storageRead(draftKey(path))
     if (!saved) return false
     populate({ ...saved, localDraft: true })
+    if (pendingReview) void checkPublication()
     return true
   }
 
@@ -864,7 +877,47 @@ export function startEditor(api, { demo = false } = {}) {
     markdown.focus()
   }
 
-  async function checkPublication(polls = 0) {
+  function draftLocation() {
+    return privateId ? "private:" + privateId : currentPath
+  }
+
+  function migrateDraft(data) {
+    const previous = draftLocation()
+    populate(data)
+    if (persistDraft(true) && previous !== draftLocation()) {
+      try {
+        sessionStorage.removeItem(draftKey(previous))
+      } catch {
+        // Keep the older recovery copy if storage is unavailable.
+      }
+    }
+  }
+
+  function settlePublication(item, info) {
+    const next = reconcileReview(
+      {
+        ...payload(),
+        attachments: images,
+        privateId,
+        privateRevision,
+        localDraft: dirty,
+      },
+      pendingReview,
+      item,
+      info,
+    )
+    if (!next) return
+    migrateDraft(next)
+    if (info.deployedSha && info.reviewHeadSha === item.sha) {
+      say("기존 URL을 유지한 글 수정 상태로 전환했습니다.")
+      void refreshNotes()
+    } else if (info.deployedSha) {
+      say("다른 버전이 병합됐습니다. 작성 내용을 보존했습니다. 최신 글과 비교하세요.", true)
+      void refreshNotes()
+    } else say("발행 요청이 닫혔습니다. 작성 내용을 보존했습니다.", true)
+  }
+
+  async function checkPublication(polls = 0, settle = false) {
     clearTimeout(publicationTimer)
     const item = lastPublication
     if (!item) return
@@ -873,6 +926,9 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       const info = await api("status", { query: item })
       if (item !== lastPublication) return
+      mergedReceipt = info.deployedSha ? item : null
+      field("open-published-edit").hidden = !mergedReceipt
+      if (!working || settle) settlePublication(item, info)
       field("publish-sha").textContent = info.deployedSha
         ? "운영 커밋 " + info.deployedSha
         : "GitHub 커밋 " + item.sha
@@ -906,7 +962,8 @@ export function startEditor(api, { demo = false } = {}) {
         field(id).hidden = !url
         if (url) field(id).href = url
       }
-      if (!finalStages.has(info.state) && polls < 30) {
+      const needsSettlement = pendingReview?.sha === item.sha && Boolean(info.deployedSha)
+      if ((!finalStages.has(info.state) || needsSettlement) && polls < 30) {
         publicationTimer = setTimeout(() => checkPublication(polls + 1), 6000)
       }
     } catch (error) {
@@ -918,9 +975,19 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   async function submit() {
+    if (pendingReview) {
+      lastPublication = pendingReview
+      await checkPublication(0, true)
+      if (pendingReview) {
+        say("기존 발행 요청이 아직 열려 있습니다. 발행 상태를 확인하세요.", true)
+        return
+      }
+    }
     if (isPrivate()) return persistPrivate()
     if (!(await checkSlug())) {
-      say("추천 URL 이름을 적용하거나 다른 이름을 입력한 뒤 발행하세요.", true)
+      if (mergedReceipt?.path === field("current-path").textContent) {
+        say("이미 발행한 글이라면 발행 상태의 기존 글 이어서 수정을 선택하세요.", true)
+      } else say("추천 URL 이름을 적용하거나 다른 이름을 입력한 뒤 발행하세요.", true)
       return
     }
     if (
@@ -951,7 +1018,17 @@ export function startEditor(api, { demo = false } = {}) {
       lastPublication.review = result.review
       lastPublication.reviewRef = result.reviewRef
       lastPublication.autoMerge = result.autoMerge
+      lastPublication.revision = result.revision
+      lastPublication.route = result.route
+      pendingReview = lastPublication
+      field("category").disabled = true
+      field("subcategory").readOnly = true
+      field("slug").readOnly = true
+      field("editor-heading").textContent = "발행 요청한 글"
+      field("check-slug").hidden = true
+      field("apply-slug").hidden = true
       dirty = false
+      persistDraft(true)
       say(
         ["scheduled", "merged"].includes(result.autoMerge)
           ? "자동 발행을 요청했습니다."
@@ -978,9 +1055,16 @@ export function startEditor(api, { demo = false } = {}) {
     } catch {
       // The current tab can still show the publication status.
     }
-    for (const id of ["review-link", "actions-link", "deployment-link", "published-link"])
+    mergedReceipt = null
+    for (const id of [
+      "review-link",
+      "actions-link",
+      "deployment-link",
+      "published-link",
+      "open-published-edit",
+    ])
       field(id).hidden = true
-    void checkPublication()
+    void checkPublication(0, true)
     if (manager) await manager.load()
     await refreshNotes()
   }
@@ -1124,7 +1208,7 @@ export function startEditor(api, { demo = false } = {}) {
   }
   field("check-slug").addEventListener("click", () => void run(checkSlug))
   field("apply-slug").addEventListener("click", () => {
-    if (working || currentPath || !suggestedSlug) return
+    if (working || currentPath || pendingReview || !suggestedSlug) return
     const old = field("slug").value
     const next = suggestedSlug
     try {
@@ -1218,9 +1302,10 @@ export function startEditor(api, { demo = false } = {}) {
         markdown.value = markdown.value.replaceAll("![첨부 이미지](" + relative + ")", "")
     }
     images = []
-    field("category").disabled = Boolean(currentPath)
-    field("slug").readOnly = Boolean(currentPath)
-    field("subcategory").readOnly = Boolean(currentPath)
+    const locked = Boolean(currentPath || pendingReview)
+    field("category").disabled = locked
+    field("slug").readOnly = locked
+    field("subcategory").readOnly = locked
     field("remove-images").hidden = true
     markChanged()
   })
@@ -1241,6 +1326,10 @@ export function startEditor(api, { demo = false } = {}) {
   })
   field("discard-draft").addEventListener("click", () =>
     run(async () => {
+      if (pendingReview) {
+        say("발행 요청이 열려 있습니다. 발행 상태를 먼저 확인하세요.", true)
+        return
+      }
       if (!confirm("이 탭의 임시 글을 삭제할까요?")) return
       const original =
         privateId && production && privateRevision
@@ -1253,20 +1342,55 @@ export function startEditor(api, { demo = false } = {}) {
       populate(original)
     }),
   )
+  field("open-published-edit").addEventListener("click", () =>
+    run(async () => {
+      const item = mergedReceipt
+      if (!item) return
+      if (pendingReview) {
+        await checkPublication(0, true)
+        if (pendingReview) return
+      }
+      if (!currentPath && field("current-path").textContent === item.path) {
+        latest = await api("note", { query: { path: item.path } })
+        if (latest.path !== item.path || latest.editable === false) return
+        recoveryPath = item.path
+        field("conflict").hidden = false
+        field("latest-markdown").value = latest.markdown
+        field("latest-panel").hidden = false
+        field("resolve-conflict").hidden = false
+        say("이미 발행한 글입니다. 최신 내용과 비교한 후 같은 URL로 수정할 수 있습니다.")
+      } else {
+        if (!canLeave()) return
+        if (!openDraft(item.path)) populate(await api("note", { query: { path: item.path } }))
+      }
+      showPanel("writing")
+    }),
+  )
   field("review-conflict").addEventListener("click", () =>
     run(async () => {
-      const path = currentPath ?? field("current-path").textContent
+      const path = currentPath ?? recoveryPath ?? field("current-path").textContent
       latest = await api("note", { query: { path } })
       field("latest-markdown").value = latest.markdown
       field("latest-panel").hidden = false
-      field("resolve-conflict").hidden = !currentPath
-      if (!currentPath) say("이미 사용 중인 URL 이름입니다. 새 글에 다른 이름을 사용하세요.", true)
+      field("resolve-conflict").hidden = !currentPath && !recoveryPath
+      if (!currentPath && !recoveryPath)
+        say("이미 사용 중인 URL 이름입니다. 새 글에 다른 이름을 사용하세요.", true)
     }),
   )
   field("resolve-conflict").addEventListener("click", () => {
     if (!latest || !confirm("최신 GitHub 내용을 검토하고 필요한 변경을 편집기에 합쳤습니까?"))
       return
-    revision = latest.revision
+    if (!currentPath && recoveryPath && latest.path === recoveryPath) {
+      migrateDraft({
+        ...payload(),
+        path: latest.path,
+        revision: latest.revision,
+        route: latest.route,
+        attachments: images,
+        localDraft: true,
+      })
+    } else if (currentPath && latest.path === currentPath) revision = latest.revision
+    else return
     latest = undefined
     field("conflict").hidden = true
     markChanged()
