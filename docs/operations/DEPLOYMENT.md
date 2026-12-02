@@ -11,7 +11,6 @@
 - 기존 Pages를 삭제하지 않는다. 기존 사이트와 운영 도메인을 교체하는 병합·출시는 별도 G8/U11 승인 및 실제 검증 후 진행한다.
 - U04~U05의 자동 검사는 통합 브랜치 Actions에서 실행한다. 운영 시크릿, 운영 배포, 브라우저 및 OAuth 실계정 테스트는 미실행이다.
 
-
 - [Vercel 정식 블로그](https://pachylab-blog-preview.vercel.app/)는 루트에서 `/blog/`로 연결된다. 이 출시 브랜치의 커밋을 기존 프로젝트의 Production에 배포하고 `/blog/build-version.json`을 해당 커밋과 대조한다. 아래 GitHub Pages 및 `v4` 절차는 별도의 배포 경로다.
 - [개발 미리보기](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/blog/)와 [편집기 체험](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/admin-demo)은 계속 사용할 수 있다.
 - [미리보기 관리자](https://pachylab-blog-preview-git-codex-mvp-pachylab.vercel.app/api/admin)는 2026-12-01 사용자 정상 로그인 확인 상태다. 실제 관리자 글·이미지 저장과 자동 배포 복구를 확인했으며, 수정·재발행과 로그아웃을 실계정으로 확인할 차례다. [운영 관리자 예정 주소](https://pachylab-blog-preview.vercel.app/api/admin)는 승인 후 별도로 활성화한다.

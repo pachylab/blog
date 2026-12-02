@@ -33,7 +33,15 @@ export function trustedProduction(deployment, sha) {
 }
 
 // All mutating operations are injected so ordering, failure and rollback can be tested.
-export async function publishProduction({ sha, checkBranch, lookup, stage, verify, promote, rollback }) {
+export async function publishProduction({
+  sha,
+  checkBranch,
+  lookup,
+  stage,
+  verify,
+  promote,
+  rollback,
+}) {
   if (!shaPattern.test(sha)) throw new Error("Invalid production revision.")
   await checkBranch(sha)
   const previous = trustedProduction(await lookup(alias))
@@ -42,7 +50,8 @@ export async function publishProduction({ sha, checkBranch, lookup, stage, verif
   if (candidate.id === previous.id) throw new Error("Expected a separate staged deployment.")
   if ((await lookup(alias)).id !== previous.id)
     throw new Error("Production changed while staging; do not promote.")
-  if (!(await verify(candidate.url, sha, false))) throw new Error("Staged production smoke test failed.")
+  if (!(await verify(candidate.url, sha, false)))
+    throw new Error("Staged production smoke test failed.")
   await checkBranch(sha)
   if ((await lookup(alias)).id !== previous.id)
     throw new Error("Production changed before promotion; do not overwrite.")
