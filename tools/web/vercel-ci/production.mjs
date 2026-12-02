@@ -211,9 +211,10 @@ async function run() {
       checkBranch,
       lookup,
       async verify(host, revision, published) {
-        const valid = await verifyProduction(host, revision, published, fetch, delay, (diagnostic) =>
-          console.warn("Production smoke check: " + JSON.stringify(diagnostic)),
-        )
+        const report = (diagnostic) => {
+          console.warn("Production smoke check: " + JSON.stringify(diagnostic))
+        }
+        const valid = await verifyProduction(host, revision, published, fetch, delay, report)
         if (!valid || !published) return valid
         const publicDomain = await verifyBlog(productionTarget.blogOrigin, revision, true)
         console.log("Official public domain: " + (publicDomain ? "PASS" : "FAIL"))
