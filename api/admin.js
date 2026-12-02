@@ -70,10 +70,10 @@ async function json(req) {
 }
 
 export function createAdmin({ env = process.env, request = fetch, now = Date.now } = {}) {
-  const config = readConfig(env)
   const target =
     deploymentTarget(env) ?? (env.VERCEL_ENV === "production" ? productionTarget : previewTarget)
   return async function admin(req, res) {
+    const config = readConfig(env, req.headers.host)
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("X-Content-Type-Options", "nosniff")
     res.setHeader("Referrer-Policy", "no-referrer")

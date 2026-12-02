@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { pagesOrigin, productionTarget } from "../targets.mjs"
 
-const origins = [productionTarget.blogOrigin, productionTarget.adminOrigin, pagesOrigin]
+const origins = [productionTarget.blogOrigin, productionTarget.legacyAdminOrigin, pagesOrigin]
 const shaPattern = /^[a-f0-9]{40}$/
 
 function officialLink(value) {
@@ -49,11 +49,28 @@ export async function probeBlog(origin, sha, canonical, request = fetch) {
     if (!marker.ok || (await marker.json()).revision !== sha || !home.ok) return false
     const html = await home.text()
     if (!html.includes("Pachylab Blog")) return false
-    if (origin === productionTarget.blogOrigin) {
+    if (origin !== pagesOrigin) {
       const session = await get("/api/admin?action=session")
+      const body = await session.json()
       if (
-        session.status !== 403 ||
-        (await session.json()).error !== "설정된 관리자 주소에서 접속하세요."
+        !session.ok ||
+        body.enabled !== true ||
+        body.authorized !== false ||
+        body.mode !== "production"
+      )
+        return false
+      const login = await request(origin + "/api/admin?action=login", {
+        cache: "no-store",
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+      })
+      const redirect = new URL(login.headers.get("location"))
+      if (
+        login.status !== 303 ||
+        redirect.origin !== "https://github.com" ||
+        redirect.pathname !== "/login/oauth/authorize" ||
+        redirect.searchParams.get("redirect_uri") !== origin + "/api/admin" ||
+        redirect.searchParams.get("code_challenge_method") !== "S256"
       ) {
         return false
       }
@@ -61,7 +78,7 @@ export async function probeBlog(origin, sha, canonical, request = fetch) {
     if (!canonical) return true
     const robots = home.headers.get("x-robots-tag") ?? ""
     if (origin === productionTarget.blogOrigin && /\bnoindex\b/i.test(robots)) return false
-    if (origin === productionTarget.adminOrigin && !/\bnoindex\b/i.test(robots)) return false
+    if (origin === productionTarget.legacyAdminOrigin && !/\bnoindex\b/i.test(robots)) return false
     const [sitemap, rss] = await Promise.all([get("/blog/sitemap.xml"), get("/blog/index.xml")])
     return sitemap.ok && rss.ok && canonicalMetadata(html, await sitemap.text(), await rss.text())
   } catch {

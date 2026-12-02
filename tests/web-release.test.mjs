@@ -50,7 +50,16 @@ test("hosting environment fixes the repository branch and callback origin", () =
   assert.equal(deploymentTarget({}), previewTarget)
   assert.equal(deploymentTarget(productionEnv), productionTarget)
   assert.equal(productionTarget.blogOrigin, "https://blog.pachylab.com")
-  assert.equal(productionTarget.adminOrigin, "https://pachylab-blog-preview.vercel.app")
+  assert.equal(productionTarget.adminOrigin, "https://blog.pachylab.com")
+  assert.equal(productionTarget.legacyAdminOrigin, "https://pachylab-blog-preview.vercel.app")
+  const legacy = readConfig({ ...env, ...productionEnv }, "pachylab-blog-preview.vercel.app")
+  assert.equal(legacy.origin, productionTarget.legacyAdminOrigin)
+  const official = readConfig({ ...env, ...productionEnv }, "blog.pachylab.com")
+  assert.equal(official.origin, productionTarget.adminOrigin)
+  assert.equal(
+    new URL(oauthStart(official, 0).redirect).searchParams.get("redirect_uri"),
+    productionTarget.adminOrigin + "/api/admin",
+  )
   for (const mismatch of [
     { VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "codex/vercel-public-release" },
     { ...productionEnv, VERCEL_ENV: "preview" },
@@ -121,7 +130,13 @@ test("production OAuth requires Pull requests write and rejects a preview sessio
   const req = { headers: { cookie: session.split(";")[0] } }
   assert.equal(authorizedSession(req, preview, now).id, user.id)
   assert.equal(authorizedSession(req, production, now), null)
-  assert.match(await authenticate(production, github("write")), /HttpOnly; Secure; SameSite=Lax/)
+  const productionSession = await authenticate(production, github("write"))
+  assert.match(productionSession, /HttpOnly; Secure; SameSite=Lax/)
+  const legacy = readConfig({ ...env, ...productionEnv }, "pachylab-blog-preview.vercel.app")
+  assert.equal(
+    authorizedSession({ headers: { cookie: productionSession.split(";")[0] } }, legacy, now),
+    null,
+  )
 })
 
 test("production requires branch protection before opening a public review", async () => {

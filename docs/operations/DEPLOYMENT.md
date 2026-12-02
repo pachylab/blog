@@ -1,8 +1,12 @@
 # 배포 및 운영 출시 가이드
 
+## 관리자 도메인 통합
+
+공식 관리자 주소는 `https://blog.pachylab.com/api/admin`이다. 운영 GitHub App의 기존 callback을 유지하고 위 주소를 추가한다. Vercel 기본 호스트는 전환 기간의 호환 관리자 주소이며, 두 호스트에서 별도의 Origin 바인딩과 host-only 세션을 사용한다. 운영 인증 설정의 다른 호스트와 임의의 Origin은 거부한다. Vercel 배포 승격 확인에는 기존 기본 호스트를 유지하고 공개 도메인의 인증 활성화와 정확한 OAuth callback 요청을 별도로 검사한다. 실제 사용자 OAuth 완료는 별도 검증 대상이다.
+
 ## U10 공식 주소 전환 후보
 
-- 공식 공개 주소는 `https://blog.pachylab.com/blog/`이며, 관리자 OAuth는 기존 `https://pachylab-blog-preview.vercel.app/api/admin`을 유지한다. 두 호스트의 역할을 분리하며 공개 호스트에서 관리자 세션 접근을 허용하지 않는다.
+- 초기 U10에서는 공식 공개 주소를 `https://blog.pachylab.com/blog/`로 변경하고 기존 Vercel 관리자만 허용했다. 이후 관리자 도메인 통합에서는 위의 두 호스트 호환 정책을 적용한다.
 - Vercel 및 Pages 빌드는 공식 공개 주소를 canonical·사이트맵·RSS에 사용한다. Vercel의 기본 호스트와 Preview에는 noindex를 유지한다. Pages의 기존 글 경로와 산출물은 백업으로 보존한다.
 - 최초 전환 PR은 이전 운영 SHA의 세 HTTPS 주소를 검사한다. 승격 전후 기존 검증에 공식 공개 도메인 검사를 추가하며, 양쪽 배포 이후 별도 무인증 작업에서 세 주소의 SHA와 canonical을 확인한다. 실패 시 운영 원장에 기록한다.
 - 실제 관리자 인증과 기존 주소 리다이렉트는 별도 검증 후 진행한다. DNS와 GitHub App의 OAuth callback은 이 후보에서 변경하지 않는다.

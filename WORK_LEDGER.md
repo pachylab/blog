@@ -1,5 +1,11 @@
 # 작업 원장
 
+## 관리자 도메인 통합 후보
+
+- `blog.pachylab.com/api/admin`을 공식 관리자 주소로 구성하고 기존 Vercel 관리자 주소의 호환을 유지한다. 운영 GitHub App에 신규 callback을 추가하는 사용자 설정과 실계정 로그인이 출시 전후 확인 대상이다.
+- 임의의 호스트나 교차 Origin 요청을 허용하지 않고 기존 OAuth PKCE 및 Origin 바인딩 세션을 유지한다. Vercel 승격 및 세 공개 주소 검증에 OAuth 리다이렉트 검사도 포함한다.
+- CMS 자동 발행 PR #9의 독립된 검사 실패와 분리해 이 변경을 검토한다. 운영 반영 및 검증은 아직 미완료다.
+
 ## U09 운영 통합 성공 및 U10 대표 도메인 후보
 
 - 운영 `v4`에 PR #5를 병합했고 최초 Vercel 검증 실패 후 이전 alias로 실제 복구했다. PR #6의 재시도 개선 후 [운영 실행](https://github.com/pachylab/blog/actions/runs/46815673764)이 성공했다. Pages와 Vercel은 `8eba004a18909c4ac9bb8be2a6ff24ad30734cc4`를 배포했다.

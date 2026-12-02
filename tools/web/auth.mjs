@@ -33,14 +33,21 @@ export class OAuthError extends CmsError {
   }
 }
 
-export function readConfig(env) {
+export function readConfig(env, host) {
   const clientId = env.PACHYLAB_GITHUB_APP_CLIENT_ID?.trim()
   const clientSecret = env.PACHYLAB_GITHUB_APP_CLIENT_SECRET?.trim()
   const secret = env.PACHYLAB_CMS_SESSION_KEY
   const target = deploymentTarget(env)
   if (!target || !clientId || !clientSecret || !secret) return null
-  const text = env.VERCEL_ENV ? target.adminOrigin : (env.PACHYLAB_WEB_ORIGIN ?? target.adminOrigin)
-  if (env.VERCEL_ENV && env.PACHYLAB_WEB_ORIGIN && env.PACHYLAB_WEB_ORIGIN !== text) return null
+  const allowed = [
+    target.adminOrigin,
+    ...(target.legacyAdminOrigin ? [target.legacyAdminOrigin] : []),
+  ]
+  if (env.VERCEL_ENV && env.PACHYLAB_WEB_ORIGIN && !allowed.includes(env.PACHYLAB_WEB_ORIGIN))
+    return null
+  const text = env.VERCEL_ENV
+    ? (allowed.find((origin) => new URL(origin).host === host) ?? target.adminOrigin)
+    : (env.PACHYLAB_WEB_ORIGIN ?? target.adminOrigin)
   try {
     const url = new URL(text)
     const key = Buffer.from(secret, "base64url")
