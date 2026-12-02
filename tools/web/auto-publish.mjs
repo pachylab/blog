@@ -48,7 +48,9 @@ async function checksPassed(api, pull) {
     event: "pull_request",
     per_page: "10",
   })
-  const { workflow_runs: runs } = await api(gitRoot + "/actions/workflows/deploy.yaml/runs?" + query)
+  const { workflow_runs: runs } = await api(
+    gitRoot + "/actions/workflows/deploy.yaml/runs?" + query,
+  )
   const run = runs?.find(
     (item) =>
       item.head_sha === pull.head.sha &&
@@ -109,7 +111,9 @@ export async function scheduleAutomaticPublication(api, target, receipt, files, 
     }))
     if (
       !publicationFiles(receipt.path, scope) ||
-      changed.some((file) => expected.get(file.filename)?.sha !== file.sha || file.previous_filename)
+      changed.some(
+        (file) => expected.get(file.filename)?.sha !== file.sha || file.previous_filename,
+      )
     ) {
       return "manual"
     }

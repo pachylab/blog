@@ -10,10 +10,7 @@ import {
   reviewKey,
   scopeFromGit,
 } from "../tools/web/auto-publish-scope.mjs"
-import {
-  protectedPublication,
-  scheduleAutomaticPublication,
-} from "../tools/web/auto-publish.mjs"
+import { protectedPublication, scheduleAutomaticPublication } from "../tools/web/auto-publish.mjs"
 import { gitRoot, productionTarget, repository, repositoryId } from "../tools/web/targets.mjs"
 
 const base = "a".repeat(40)
@@ -167,7 +164,8 @@ test("automatic scope is bound to the real commit, tree, parent and branch hash"
     git("commit", "--amend", "--no-edit", "-q")
     const altered = git("rev-parse", "HEAD").trim()
     const alteredTree = git("show", "-s", "--format=%T", altered).trim()
-    const alteredRef = autoReviewPrefix + reviewKey({ message, tree: alteredTree, parents: [parent] })
+    const alteredRef =
+      autoReviewPrefix + reviewKey({ message, tree: alteredTree, parents: [parent] })
     assert.equal(scopeFromGit(parent, altered, alteredRef, git), false)
   } finally {
     rmSync(cwd, { recursive: true, force: true })

@@ -170,7 +170,7 @@ function image(bytes, file) {
   return { path: parent + "/media/" + post + "/" + name, relative, bytes, mime, size: data.length }
 }
 
-function images(input, file) {
+export function images(input, file) {
   const values = input.images ?? []
   if (!Array.isArray(values) || values.length > 12)
     throw new ContentValidationError(400, "첨부 이미지 목록을 확인하세요.")
@@ -422,7 +422,10 @@ export async function suggestNoteSlug(api, input, target = previewTarget) {
   const store = createGitContentStore(api, target)
   const snapshot = await readRegistry(store)
   const { entries, registry } = snapshot
-  const path = notePath({ category: input.category, subcategory: input.subcategory, slug: input.slug }, registry)
+  const path = notePath(
+    { category: input.category, subcategory: input.subcategory, slug: input.slug },
+    registry,
+  )
   assertTreeParents(path, entries)
   const occupied = new Set([...entries.keys()].map(routeKey))
   const routes = new Set(registry.categories.map((item) => routeKey("/blog/" + item.urlPath)))
@@ -435,16 +438,21 @@ export async function suggestNoteSlug(api, input, target = previewTarget) {
     for (const alias of publicNoteAliases(registry, entry.path, data)) routes.add(routeKey(alias))
   }
   const available = (candidate) =>
-    !occupied.has(routeKey(candidate)) &&
-    !routes.has(routeKey(publicNoteUrl(registry, candidate)))
+    !occupied.has(routeKey(candidate)) && !routes.has(routeKey(publicNoteUrl(registry, candidate)))
   if (available(path)) return { available: true, slug: input.slug, path }
   for (let i = 2; i <= 100; i++) {
     const suffix = "-" + i
     const slug = input.slug.slice(0, 80 - suffix.length).replace(/-+$/, "") + suffix
-    const candidate = notePath({ category: input.category, subcategory: input.subcategory, slug }, registry)
+    const candidate = notePath(
+      { category: input.category, subcategory: input.subcategory, slug },
+      registry,
+    )
     if (available(candidate)) return { available: false, slug, path: candidate }
   }
-  throw new ContentValidationError(409, "사용 가능한 URL 이름을 찾지 못했습니다. 직접 다른 이름을 입력하세요.")
+  throw new ContentValidationError(
+    409,
+    "사용 가능한 URL 이름을 찾지 못했습니다. 직접 다른 이름을 입력하세요.",
+  )
 }
 
 export async function publish(api, input, now = Date.now(), target = previewTarget) {
@@ -484,7 +492,10 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   const entry = entries.get(path)
   if (input.path && !entry) throw new CmsError(404, "편집할 기존 문서를 찾을 수 없습니다.")
   if (!input.path && [...entries.keys()].some((key) => routeKey(key) === routeKey(path))) {
-    const conflict = new ContentValidationError(409, "이미 사용 중인 URL 이름입니다. 다른 이름을 선택하세요.")
+    const conflict = new ContentValidationError(
+      409,
+      "이미 사용 중인 URL 이름입니다. 다른 이름을 선택하세요.",
+    )
     conflict.issue = { file: path, line: null, rule: "slugCollision" }
     throw conflict
   }

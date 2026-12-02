@@ -84,8 +84,8 @@ export function renderAdminPage({
             </div>
             <ul id="notes" aria-label="공개 게시글 목록"></ul>
             <details id="private-library" ${demo ? "hidden" : ""}>
-              <summary>비공개 초안 (이 브라우저)</summary>
-              <p class="muted">공개 GitHub에 저장하지 않습니다. 이 기기의 브라우저 데이터입니다.</p>
+              <summary>비공개 초안 (${production ? "GitHub 미발행 브랜치" : "이 브라우저"})</summary>
+              <p class="muted">${production ? "블로그에는 발행하지 않습니다. GitHub에서는 누구나 열람할 수 있습니다." : "이 기기의 브라우저 데이터입니다."}</p>
               <ul id="private-notes" aria-label="비공개 초안 목록"></ul>
               <p id="private-status" class="muted" role="status"></p>
             </details>
@@ -103,7 +103,7 @@ export function renderAdminPage({
             </details>
             <details id="structure-panel" hidden>
               <summary>콘텐츠 구조 관리</summary>
-              <p class="muted">숨긴 항목도 공개 GitHub에 남습니다. 비공개 초안은 브라우저에 보관하세요.</p>
+              <p class="muted">숨긴 항목과 미발행 초안은 공개 GitHub에서 열람할 수 있습니다.</p>
               <form id="structure-form" class="compact-fields">
                 <label>관리 대상
                   <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>
@@ -165,7 +165,7 @@ export function renderAdminPage({
           </details>
           <form id="note-form">
             <fieldset id="editor-fields" aria-labelledby="editor-heading">
-              <label>공개 범위 <select id="visibility"><option value="public">공개 · 발행</option><option value="private">비공개 · 이 브라우저에만 저장</option></select></label>
+              <label>공개 범위 <select id="visibility"><option value="public">공개 · 발행</option><option value="private">${production ? "비공개 · GitHub 미발행 저장" : "비공개 · 이 브라우저에만 저장"}</option></select></label>
               <p id="visibility-help" class="muted" aria-live="polite"></p>
               <label>제목 <input id="title" required maxlength="160" /></label>
               <div class="fields">

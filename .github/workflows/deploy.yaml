@@ -47,8 +47,8 @@ jobs:
       - name: Formatting diagnostics for the CMS candidate
         if: failure() && github.event_name == 'pull_request' && github.head_ref == 'codex/cms-auto-publish'
         run: |
-          npx --no-install prettier --write tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs
-          git diff -- tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs
+          npx --no-install prettier --write tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/private-notes.mjs tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs tests/private-notes.test.mjs
+          git diff -- tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/private-notes.mjs tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs tests/private-notes.test.mjs
       - run: npm test
       - name: Build Quartz for Vercel production
         env:

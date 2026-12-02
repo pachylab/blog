@@ -83,8 +83,7 @@ const failureHelp = {
 const productionStage = {
   queued: "운영 커밋이 병합됐습니다. 자동 배포를 기다리고 있습니다.",
   deploying: "Vercel에서 이 운영 커밋을 배포하고 있습니다.",
-  deploymentFailed:
-    "운영 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
+  deploymentFailed: "운영 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
   published: "운영 블로그에 발행했습니다.",
 }
 const finalStages = new Set([
@@ -167,6 +166,7 @@ export function startEditor(api, { demo = false } = {}) {
   let lastPublication
   let production = false
   let privateId = null
+  let privateRevision = null
   let suggestedSlug = null
   let publicationTimer
   const isPrivate = () => field("visibility").value === "private"
@@ -273,9 +273,15 @@ export function startEditor(api, { demo = false } = {}) {
   function visibilityChanged() {
     const local = isPrivate()
     field("visibility-help").textContent = local
-      ? "본문과 이미지가 서버에 전송되지 않습니다. 브라우저에 저장하며 다른 기기와 동기화되지 않습니다."
+      ? production
+        ? "블로그에는 발행하지 않습니다. 공개 GitHub의 미발행 브랜치에 저장되므로 누구나 GitHub에서 읽을 수 있습니다."
+        : "개발 환경에서는 이 브라우저에만 저장합니다."
       : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 공개 글은 비공개 초안 저장으로 회수되지 않습니다."
-    field("commit").textContent = local ? "비공개 저장" : production ? "운영 자동 발행" : "GitHub 저장 및 발행 요청"
+    field("commit").textContent = local
+      ? "비공개 저장"
+      : production
+        ? "운영 자동 발행"
+        : "GitHub 저장 및 발행 요청"
     field("commit").disabled = demo || (!local && openedNote?.editable === false)
     field("check-slug").hidden = demo || local || Boolean(currentPath)
     field("new-private").hidden = demo
@@ -288,7 +294,7 @@ export function startEditor(api, { demo = false } = {}) {
     if (demo) return
     const list = field("private-notes")
     try {
-      const records = await listPrivate()
+      const records = production ? await api("private-list") : await listPrivate()
       list.replaceChildren()
       for (const record of records.sort((a, b) => b.updated - a.updated)) {
         const li = document.createElement("li")
@@ -297,37 +303,70 @@ export function startEditor(api, { demo = false } = {}) {
         open.textContent = record.data.title || "(제목 없음)"
         open.addEventListener("click", () => {
           if (working || !canLeave()) return
-          populate({ ...record.data, localDraft: true })
-          showPanel("writing")
+          void run(async () => {
+            const data = production
+              ? await api("private-note", { query: { id: record.id } })
+              : record.data
+            populate(data)
+            showPanel("writing")
+          })
         })
         const remove = document.createElement("button")
         remove.type = "button"
         remove.textContent = "삭제"
-        remove.addEventListener("click", () => void run(async () => {
-          if (!confirm("이 브라우저의 비공개 초안을 삭제할까요?")) return
-          await deletePrivate(record.id)
-          if (privateId === record.id) privateId = null
-          await refreshPrivate()
-        }))
+        remove.addEventListener(
+          "click",
+          () =>
+            void run(async () => {
+              if (!confirm("선택한 미발행 글을 삭제할까요? Git 이력은 남을 수 있습니다.")) return
+              if (production) {
+                await api("private-delete", {
+                  data: { privateId: record.id, privateRevision: record.revision },
+                })
+              } else await deletePrivate(record.id)
+              if (privateId === record.id) {
+                sessionStorage.removeItem(draftKey("private:" + privateId))
+                sessionStorage.removeItem(activeKey)
+                populate()
+              }
+              await refreshPrivate()
+            }),
+        )
         li.append(open, remove)
         list.append(li)
       }
       field("private-status").textContent = records.length + "개 저장됨"
     } catch {
-      field("private-status").textContent = "브라우저 비공개 저장소를 열지 못했습니다."
+      field("private-status").textContent = "미발행 목록을 불러오지 못했습니다."
     }
   }
 
   async function persistPrivate() {
     if (!isPrivate()) throw new Error("비공개 범위를 선택하세요.")
-    const id = privateId ?? crypto.randomUUID()
-    await savePrivate(privateRecord(payload(), images, id))
-    privateId = id
+    const oldKey = draftKey(privateId ? "private:" + privateId : currentPath)
+    if (production && !confirm("블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?")) return
+    privateId ??= crypto.randomUUID()
+    dirty = true
+    persistDraft()
+    if (production) {
+      const result = await api("private-save", {
+        data: { ...payload(), privateId, privateRevision, acknowledgePublicGitHub: true },
+      })
+      privateRevision = result.revision
+    } else await savePrivate(privateRecord(payload(), images, privateId))
     dirty = false
     pendingDraft = false
     clearTimeout(draftTimer)
-    field("draft-status").textContent = "이 브라우저에 비공개로 저장했습니다."
-    say("비공개 저장 완료. GitHub에는 전송하지 않았습니다.")
+    try {
+      sessionStorage.removeItem(oldKey)
+      sessionStorage.removeItem(draftKey("private:" + privateId))
+      sessionStorage.removeItem(activeKey)
+    } catch {
+      // The explicit draft save already succeeded.
+    }
+    field("discard-draft").hidden = true
+    field("draft-status").textContent = production ? "GitHub 미발행 브랜치에 저장했습니다." : "이 브라우저에 저장했습니다."
+    say(production ? "미발행 저장 완료. 운영 블로그는 변경하지 않았습니다." : "비공개 저장 완료.")
     await refreshPrivate()
   }
 
@@ -349,7 +388,9 @@ export function startEditor(api, { demo = false } = {}) {
     form.reset()
     openedNote = data
     privateId = data?.privateId ?? null
-    field("visibility").value = data?.visibility ?? (production && !data?.path ? "private" : "public")
+    privateRevision = data?.privateRevision ?? null
+    field("visibility").value =
+      data?.visibility ?? (production && !data?.path ? "private" : "public")
     currentPath = data?.path ?? null
     revision = data?.revision ?? null
     images = data?.attachments ?? (data?.images ?? []).map((bytes) => ({ bytes }))
@@ -443,10 +484,10 @@ export function startEditor(api, { demo = false } = {}) {
     if (!dirty) return true
     try {
       sessionStorage.setItem(
-        draftKey(currentPath),
-        JSON.stringify({ ...payload(), privateId, images: undefined, attachments: images }),
+        draftKey(privateId ? "private:" + privateId : currentPath),
+        JSON.stringify({ ...payload(), privateId, privateRevision, images: undefined, attachments: images }),
       )
-      sessionStorage.setItem(activeKey, JSON.stringify(currentPath ?? "new"))
+      sessionStorage.setItem(activeKey, JSON.stringify(privateId ? "private:" + privateId : currentPath ?? "new"))
       pendingDraft = false
       field("draft-status").textContent = "이 탭에 임시 저장했습니다."
       field("discard-draft").hidden = false
@@ -874,7 +915,7 @@ export function startEditor(api, { demo = false } = {}) {
       return
     persistDraft()
     say("GitHub에 저장하고 있습니다.")
-    const previousPath = currentPath
+    const previousPath = privateId ? "private:" + privateId : currentPath
     const data = payload()
     let result
     try {
@@ -1103,7 +1144,7 @@ export function startEditor(api, { demo = false } = {}) {
   field("notes").addEventListener("click", async (event) => {
     const path = event.target.closest("button[data-path]")?.dataset.path
     if (!path || working) return
-    if (path !== currentPath) {
+    if (path !== currentPath || privateId) {
       await run(async () => {
         if (!canLeave()) return
         if (!openDraft(path)) populate(await api("note", { query: { path } }))
@@ -1186,8 +1227,10 @@ export function startEditor(api, { demo = false } = {}) {
   field("discard-draft").addEventListener("click", () =>
     run(async () => {
       if (!confirm("이 탭의 임시 글을 삭제할까요?")) return
-      const original = currentPath ? await api("note", { query: { path: currentPath } }) : undefined
-      sessionStorage.removeItem(draftKey(currentPath))
+      const original = privateId && production && privateRevision
+        ? await api("private-note", { query: { id: privateId } })
+        : currentPath ? await api("note", { query: { path: currentPath } }) : undefined
+      sessionStorage.removeItem(draftKey(privateId ? "private:" + privateId : currentPath))
       sessionStorage.removeItem(activeKey)
       populate(original)
     }),

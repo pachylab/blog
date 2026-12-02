@@ -16,7 +16,12 @@ const registry = fixtureRegistryBlob()
 
 test("a private publication is refused before making any Git request", async () => {
   await assert.rejects(
-    publish(() => assert.fail("No Git request expected"), { visibility: "private" }, 0, productionTarget),
+    publish(
+      () => assert.fail("No Git request expected"),
+      { visibility: "private" },
+      0,
+      productionTarget,
+    ),
     { status: 400 },
   )
 })
@@ -30,12 +35,23 @@ test("a hidden draft reserves its slug and receives a distinct suggestion", asyn
     if (path.startsWith(gitRoot + "/git/trees/" + tree)) return { tree: [registry.entry, entry] }
     if (path === gitRoot + "/git/blobs/" + registry.entry.sha) return registry.blob
     if (path === gitRoot + "/git/blobs/" + sha) {
-      return { encoding: "base64", content: Buffer.from("---\ntitle: Test\ndraft: true\n---\nExample\n").toString("base64") }
+      return {
+        encoding: "base64",
+        content: Buffer.from("---\ntitle: Test\ndraft: true\n---\nExample\n").toString("base64"),
+      }
     }
     assert.fail(path)
   }
-  const result = await suggestNoteSlug(api, { category: "physical-ai", slug: "test" }, productionTarget)
-  assert.deepEqual(result, { available: false, slug: "test-2", path: "content/physical-ai/test-2.md" })
+  const result = await suggestNoteSlug(
+    api,
+    { category: "physical-ai", slug: "test" },
+    productionTarget,
+  )
+  assert.deepEqual(result, {
+    available: false,
+    slug: "test-2",
+    path: "content/physical-ai/test-2.md",
+  })
 })
 
 test("changing the new article slug preserves image bytes and rewrites owned references", () => {

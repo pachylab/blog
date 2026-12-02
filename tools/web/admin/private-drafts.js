@@ -74,9 +74,6 @@ export function rebaseAttachments(markdown, images, oldSlug, newSlug) {
 }
 
 export function privatePreview(markdown) {
-  const escaped = markdown
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
+  const escaped = markdown.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
   return "<p>비공개 원문 미리보기 (서버 전송 없음)</p><pre>" + escaped + "</pre>"
 }
