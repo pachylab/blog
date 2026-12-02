@@ -25,13 +25,16 @@ export function trustedPreview(deployment) {
     !deploymentPattern.test(deployment.id) ||
     !/^pachylab-blog-preview-[a-z0-9-]+-pachylab\.vercel\.app$/.test(deployment.url)
   ) {
-    throw new PreviewReleaseError("Vercel did not identify a ready Preview deployment of pachylab-blog-preview.")
+    throw new PreviewReleaseError(
+      "Vercel did not identify a ready Preview deployment of pachylab-blog-preview.",
+    )
   }
   return deployment
 }
 
 export async function publishPreview({ sha, checkBranch, lookup, stage, checkSite, assign }) {
-  if (!commitPattern.test(sha)) throw new PreviewReleaseError("The workflow revision is not a full Git SHA.")
+  if (!commitPattern.test(sha))
+    throw new PreviewReleaseError("The workflow revision is not a full Git SHA.")
   await checkBranch(sha)
   const previous = trustedPreview(await lookup(alias))
   if (previous.meta?.pachylabRevision === sha) {
@@ -42,19 +45,27 @@ export async function publishPreview({ sha, checkBranch, lookup, stage, checkSit
     candidate.meta?.pachylabRevision !== sha ||
     candidate.meta?.pachylabBranch !== previewTarget.branch
   ) {
-    throw new PreviewReleaseError("The staged Vercel deployment does not match the checked GitHub revision.")
+    throw new PreviewReleaseError(
+      "The staged Vercel deployment does not match the checked GitHub revision.",
+    )
   }
   if (!(await checkSite(candidate.url, sha, false))) {
-    throw new PreviewReleaseError("The staged Preview does not serve the checked SHA and CMS endpoint.")
+    throw new PreviewReleaseError(
+      "The staged Preview does not serve the checked SHA and CMS endpoint.",
+    )
   }
   await checkBranch(sha)
   if ((await lookup(alias)).id !== previous.id) {
-    throw new PreviewReleaseError("The Preview alias changed during this run. Retry from the branch tip.")
+    throw new PreviewReleaseError(
+      "The Preview alias changed during this run. Retry from the branch tip.",
+    )
   }
   try {
     await assign(candidate)
     if (!(await checkSite(alias, sha, true)) || (await lookup(alias)).id !== candidate.id) {
-      throw new PreviewReleaseError("The existing Preview address did not serve the checked deployment.")
+      throw new PreviewReleaseError(
+        "The existing Preview address did not serve the checked deployment.",
+      )
     }
   } catch (error) {
     try {
@@ -64,7 +75,9 @@ export async function publishPreview({ sha, checkBranch, lookup, stage, checkSit
           throw new PreviewReleaseError("Preview rollback not confirmed.")
       }
     } catch {
-      throw new PreviewReleaseError("Preview verification failed, and the previous alias could not be restored.")
+      throw new PreviewReleaseError(
+        "Preview verification failed, and the previous alias could not be restored.",
+      )
     }
     throw error
   }
@@ -191,7 +204,8 @@ async function stageWithProjectApi({ source, sha, archiveDates, token, lookup })
     if (event.type === "error") throw apiFailure("Vercel Preview creation", event.payload)
     if (event.type !== "created") continue
     const id = event.payload?.id
-    if (!deploymentPattern.test(id)) throw new PreviewReleaseError("Vercel did not return a deployment ID.")
+    if (!deploymentPattern.test(id))
+      throw new PreviewReleaseError("Vercel did not return a deployment ID.")
     console.log("Created Vercel Preview " + id + " through the Deployments API.")
     const deadline = Date.now() + 8 * 60_000
     while (Date.now() < deadline) {
@@ -202,7 +216,9 @@ async function stageWithProjectApi({ source, sha, archiveDates, token, lookup })
       }
       await delay(3000)
     }
-    throw new PreviewReleaseError("The Vercel Preview build did not become ready within eight minutes.")
+    throw new PreviewReleaseError(
+      "The Vercel Preview build did not become ready within eight minutes.",
+    )
   }
   throw new PreviewReleaseError("The Vercel Deployments API did not report a created deployment.")
 }
@@ -210,7 +226,9 @@ async function stageWithProjectApi({ source, sha, archiveDates, token, lookup })
 async function run() {
   const { VERCEL_TOKEN, GH_TOKEN, GITHUB_SHA } = process.env
   if (!environmentValid(process.env) || !VERCEL_TOKEN || !GH_TOKEN) {
-    throw new PreviewReleaseError("The deploy job must be an authenticated push run for pachylab/blog codex/mvp.")
+    throw new PreviewReleaseError(
+      "The deploy job must be an authenticated push run for pachylab/blog codex/mvp.",
+    )
   }
   const checkout = await execFile("git", ["rev-parse", "HEAD"])
   if (checkout.stdout.trim() !== GITHUB_SHA) {
@@ -232,7 +250,9 @@ async function run() {
         },
       )
       if (!response.ok || (await response.json()).object?.sha !== sha) {
-        throw new PreviewReleaseError("GitHub did not confirm this revision as the current codex/mvp tip.")
+        throw new PreviewReleaseError(
+          "GitHub did not confirm this revision as the current codex/mvp tip.",
+        )
       }
     }
 
