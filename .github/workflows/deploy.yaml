@@ -31,8 +31,24 @@ jobs:
         with:
           node-version: 22.16.0
 
+      - name: Verify immutable automatic publication scope
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'codex/publish/auto/')
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+          HEAD_REVISION: ${{ github.event.pull_request.head.sha }}
+          REVIEW_REF: ${{ github.head_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          test "$HEAD_REPOSITORY" = "pachylab/blog"
+          git show "$BASE_REVISION:tools/web/auto-publish-scope.mjs" > "$RUNNER_TEMP/auto-publish-scope.mjs"
+          node "$RUNNER_TEMP/auto-publish-scope.mjs" "$BASE_REVISION" "$HEAD_REVISION" "$REVIEW_REF"
       - run: npm ci
       - run: npm run check
+      - name: Formatting diagnostics for the CMS candidate
+        if: failure() && github.event_name == 'pull_request' && github.head_ref == 'codex/cms-auto-publish'
+        run: |
+          npx --no-install prettier --write tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/private-notes.mjs tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs tests/private-notes.test.mjs
+          git diff -- tools/web/auto-publish*.mjs tools/web/admin/editor.js tools/web/admin/private-drafts.js tools/web/private-notes.mjs tools/web/content.mjs api/admin.js tests/auto-publish.test.mjs tests/slug-private.test.mjs tests/private-notes.test.mjs
       - run: npm test
       - name: Build Quartz for Vercel production
         env:

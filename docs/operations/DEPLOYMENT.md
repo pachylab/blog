@@ -1,5 +1,7 @@
 # 배포 및 운영 출시 가이드
 
+운영 자동 발행 후보는 [발행 절차](PUBLISHING.md#운영-자동-발행)를 따른다. 기존 보호 규칙과 배포 토큰을 유지하며, 저장소의 Allow auto-merge 활성화 및 실계정 검증은 별도 출시 게이트다.
+
 ## 관리자 도메인 통합
 
 공식 관리자 주소는 `https://blog.pachylab.com/api/admin`이다. 운영 GitHub App의 기존 callback을 유지하고 위 주소를 추가한다. Vercel 기본 호스트는 전환 기간의 호환 관리자 주소이며, 두 호스트에서 별도의 Origin 바인딩과 host-only 세션을 사용한다. 운영 인증 설정의 다른 호스트와 임의의 Origin은 거부한다. Vercel 배포 승격 확인에는 기존 기본 호스트를 유지하고 공개 도메인의 인증 활성화와 정확한 OAuth callback 요청을 별도로 검사한다. 실제 사용자 OAuth 완료는 별도 검증 대상이다.

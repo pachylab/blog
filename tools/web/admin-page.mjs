@@ -82,7 +82,13 @@ export function renderAdminPage({
               <p id="list-status" aria-live="polite">게시글을 불러오는 중…</p>
               <span id="list-order" class="muted"></span>
             </div>
-            <ul id="notes" aria-label="게시글 목록"></ul>
+            <ul id="notes" aria-label="공개 게시글 목록"></ul>
+            <details id="private-library" ${demo ? "hidden" : ""}>
+              <summary>비공개 초안 (${production ? "GitHub 미발행 브랜치" : "이 브라우저"})</summary>
+              <p class="muted">${production ? "블로그에는 발행하지 않습니다. GitHub에서는 누구나 열람할 수 있습니다." : "이 기기의 브라우저 데이터입니다."}</p>
+              <ul id="private-notes" aria-label="비공개 초안 목록"></ul>
+              <p id="private-status" class="muted" role="status"></p>
+            </details>
           </div>
           <div id="bulk-controls" hidden class="compact-fields">
             <p id="selected-notes" class="muted" aria-live="polite"></p>
@@ -97,7 +103,7 @@ export function renderAdminPage({
             </details>
             <details id="structure-panel" hidden>
               <summary>콘텐츠 구조 관리</summary>
-              <p class="muted">숨긴 항목도 공개 GitHub에 남습니다. 비공개 초안은 브라우저에 보관하세요.</p>
+              <p class="muted">숨긴 항목과 미발행 초안은 공개 GitHub에서 열람할 수 있습니다.</p>
               <form id="structure-form" class="compact-fields">
                 <label>관리 대상
                   <select id="structure-kind"><option value="category">카테고리</option><option value="source">콘텐츠 소스</option></select>
@@ -159,6 +165,8 @@ export function renderAdminPage({
           </details>
           <form id="note-form">
             <fieldset id="editor-fields" aria-labelledby="editor-heading">
+              <label>공개 범위 <select id="visibility"><option value="public">공개 · 발행</option><option value="private">${production ? "비공개 · GitHub 미발행 저장" : "비공개 · 이 브라우저에만 저장"}</option></select></label>
+              <p id="visibility-help" class="muted" aria-live="polite"></p>
               <label>제목 <input id="title" required maxlength="160" /></label>
               <div class="fields">
                 <label>카테고리
@@ -175,6 +183,7 @@ export function renderAdminPage({
                 <label>태그 <input id="tags" placeholder="robotics, 제어" /></label>
               </div>
               <p id="current-path" class="muted" hidden></p>
+              <div class="actions"><button type="button" id="check-slug" hidden>URL 이름 확인</button><button type="button" id="apply-slug" hidden>추천 URL 이름 적용</button><span id="slug-status" class="muted" aria-live="polite"></span></div>
               <details id="metadata-panel">
                 <summary>문서 메타데이터 및 템플릿</summary>
                 <div class="fields compact-fields">
@@ -236,6 +245,7 @@ export function renderAdminPage({
               </div>
               <div class="actions draft-actions">
                 <button type="button" id="draft">지금 임시 저장</button>
+                <button type="button" id="new-private" hidden>새 비공개 초안</button>
                 <button type="button" id="export-draft">임시 글 다운로드</button>
                 <button type="button" id="discard-draft" hidden>임시 글 삭제</button>
                 <span id="draft-status" class="muted" aria-live="polite"></span>
@@ -249,8 +259,8 @@ export function renderAdminPage({
                 <button type="button" id="resolve-conflict" hidden>병합한 뒤 최신 버전으로 저장 기준 변경</button>
               </div>
               <div class="actions publish-actions">
-                <button type="submit" id="commit" ${demo ? "disabled" : ""}>${production ? "운영 발행 검토 요청" : "GitHub 저장 및 발행 요청"}</button>
-                ${demo ? "" : `<span class="muted">${production ? "글과 이미지를 공개 GitHub 검토 요청에 올립니다. 검사와 병합 후 운영 사이트에 발행됩니다." : "저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다."}</span>`}
+                <button type="submit" id="commit" ${demo ? "disabled" : ""}>${production ? "운영 자동 발행" : "GitHub 저장 및 발행 요청"}</button>
+                ${demo ? "" : `<span class="muted">${production ? "글과 이미지를 공개 GitHub에 저장합니다. 자동 검사에 통과한 글만 병합하고 발행합니다." : "저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다."}</span>`}
               </div>
             </fieldset>
           </form>

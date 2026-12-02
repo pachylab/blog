@@ -10,12 +10,19 @@ import {
   openNote,
   preview,
   publish,
+  suggestNoteSlug,
 } from "../tools/web/content.mjs"
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
 import { changeTemplate } from "../tools/web/online-templates.mjs"
 import { createGitContentStore } from "../tools/web/git-content-store.mjs"
 import { readRegistry } from "../tools/web/registry-state.mjs"
 import { ContentValidationError } from "../tools/web/cms-error.mjs"
+import {
+  deletePrivateNote,
+  listPrivateNotes,
+  openPrivateNote,
+  savePrivateNote,
+} from "../tools/web/private-notes.mjs"
 import {
   authorizedSession,
   cookie,
@@ -127,12 +134,36 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       }
       if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
       const api = github(session.token, request)
+      if (action?.startsWith("private-")) {
+        if (target.mode !== "production")
+          throw new CmsError(403, "운영 관리자에서 미발행 저장소를 사용하세요.")
+        if (req.method === "GET" && action === "private-list")
+          return respond(res, 200, await listPrivateNotes(api))
+        if (req.method === "GET" && action === "private-note")
+          return respond(res, 200, await openPrivateNote(api, url.searchParams.get("id")))
+        if (req.method === "POST" && ["private-save", "private-delete"].includes(action)) {
+          const input = await json(req)
+          await verifyWriter(api, session, config)
+          const result =
+            action === "private-save"
+              ? await savePrivateNote(api, input, now())
+              : await deletePrivateNote(api, input)
+          return respond(res, 200, result)
+        }
+      }
       if (req.method === "GET" && action === "registry")
         return respond(res, 200, await getStructure(api, target))
       if (req.method === "GET" && action === "notes")
         return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? "", target))
       if (req.method === "GET" && action === "note")
         return respond(res, 200, await openNote(api, url.searchParams.get("path"), target))
+      if (req.method === "GET" && action === "slug") {
+        return respond(
+          res,
+          200,
+          await suggestNoteSlug(api, Object.fromEntries(url.searchParams), target),
+        )
+      }
       if (req.method === "GET" && action === "status") {
         return respond(
           res,

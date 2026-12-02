@@ -182,6 +182,8 @@ test("production records one content commit and retries a PR request without mov
   let commitCount = 0
   let createRefs = 0
   async function api(path, method = "GET", data) {
+    if (path === gitRoot)
+      return { id: repositoryId, full_name: "pachylab/blog", allow_auto_merge: false }
     assert.ok(path.startsWith(gitRoot + "/"))
     assert.notEqual(method, "PATCH")
     if (path === gitRoot + "/branches/v4") return { protected: true }
@@ -216,7 +218,7 @@ test("production records one content commit and retries a PR request without mov
       return { sha: proposed }
     }
     if (path === gitRoot + "/git/refs" && method === "POST") {
-      assert.match(data.ref, /^refs\/heads\/codex\/publish\/[a-f0-9]{64}$/)
+      assert.match(data.ref, /^refs\/heads\/codex\/publish\/auto\/[a-f0-9]{64}$/)
       savedRef = data.ref.slice("refs/heads/".length)
       createRefs++
       return {}
@@ -234,6 +236,7 @@ test("production records one content commit and retries a PR request without mov
   await assert.rejects(publish(api, note, now, productionTarget), { status: 502 })
   const receipt = await publish(api, note, now, productionTarget)
   assert.equal(receipt.review, 9)
+  assert.equal(receipt.autoMerge, "disabled")
   assert.equal(receipt.reviewRef, savedRef)
   assert.equal(receipt.path, file)
   assert.deepEqual(await publish(api, note, now, productionTarget), receipt)

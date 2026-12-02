@@ -1,6 +1,15 @@
 import { markdownInput } from "./markdown-input.js"
 import { templateManagement } from "./templates.js"
 import { structureManagement } from "./structure.js"
+import {
+  deletePrivate,
+  listPrivate,
+  localImage,
+  privatePreview,
+  privateRecord,
+  rebaseAttachments,
+  savePrivate,
+} from "./private-drafts.js"
 
 const field = (id) => document.getElementById(id)
 const loginErrors = new Map([
@@ -41,7 +50,10 @@ const stage = {
     "GitHub에 저장했습니다. 자동 배포에 필요한 Actions Vercel 토큰 설정을 기다리고 있습니다.",
   manualPublished:
     "이 커밋의 미리보기 공개를 확인했습니다. Actions 자동 배포는 완료되지 않았습니다.",
-  review: "운영 발행 검토 요청을 열었습니다. GitHub의 검사 결과를 확인하고 검토 후 병합하세요.",
+  review: "글을 GitHub에 저장했습니다. 자동 병합이 예약되지 않아 검토 요청을 확인해야 합니다.",
+  autoMergePending: "자동 검증 중입니다. 검사를 통과하면 자동 병합 및 배포됩니다.",
+  reviewCheckFailed: "발행 전 검사에 실패했습니다. 글은 GitHub에 보존되며 병합되지 않았습니다.",
+  reviewBehind: "운영 브랜치에 새 변경이 있습니다. 기존 요청과 최신 글을 확인하세요.",
   reviewClosed: "운영 발행 검토가 병합 없이 닫혔습니다. GitHub에서 요청을 다시 열 수 있습니다.",
   verificationFailed: "원격 브라우저 검사에 실패했습니다. Actions와 배포 기록을 확인하세요.",
   superseded: "브랜치에 더 최신 커밋이 있습니다. 현재 사이트의 발행 버전을 확인하세요.",
@@ -69,10 +81,9 @@ const failureHelp = {
   unknown: "Actions 실행에 실패했습니다. 실행 기록에서 실패한 단계를 확인하세요.",
 }
 const productionStage = {
-  queued: "운영 커밋이 병합됐습니다. Pages 검사를 기다리고 있습니다.",
-  deploying: "GitHub Pages에서 이 운영 커밋을 확인하고 있습니다.",
-  deploymentFailed:
-    "운영 Pages 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
+  queued: "운영 커밋이 병합됐습니다. 자동 배포를 기다리고 있습니다.",
+  deploying: "Vercel에서 이 운영 커밋을 배포하고 있습니다.",
+  deploymentFailed: "운영 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
   published: "운영 블로그에 발행했습니다.",
 }
 const finalStages = new Set([
@@ -84,6 +95,8 @@ const finalStages = new Set([
   "unconfirmed",
   "deploymentFailed",
   "reviewClosed",
+  "reviewCheckFailed",
+  "reviewBehind",
   "verificationFailed",
   "superseded",
 ])
@@ -152,7 +165,11 @@ export function startEditor(api, { demo = false } = {}) {
   let latest
   let lastPublication
   let production = false
+  let privateId = null
+  let privateRevision = null
+  let suggestedSlug = null
   let publicationTimer
+  const isPrivate = () => field("visibility").value === "private"
   const compactWorkspace = matchMedia("(max-width: 55rem)")
   const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
   const templates = templateManagement(api, demo)
@@ -224,6 +241,7 @@ export function startEditor(api, { demo = false } = {}) {
       metadata.references = references
     return {
       path: currentPath,
+      visibility: isPrivate() ? "private" : "public",
       revision,
       category: field("category").value,
       subcategory: field("subcategory").value.trim(),
@@ -252,10 +270,133 @@ export function startEditor(api, { demo = false } = {}) {
     location.textContent = path || ""
   }
 
+  function visibilityChanged() {
+    const local = isPrivate()
+    field("visibility-help").textContent = local
+      ? production
+        ? "블로그에는 발행하지 않습니다. 공개 GitHub의 미발행 브랜치에 저장되므로 누구나 GitHub에서 읽을 수 있습니다."
+        : "개발 환경에서는 이 브라우저에만 저장합니다."
+      : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 공개 글은 비공개 초안 저장으로 회수되지 않습니다."
+    field("commit").textContent = local
+      ? "비공개 저장"
+      : production
+        ? "운영 자동 발행"
+        : "GitHub 저장 및 발행 요청"
+    field("commit").disabled = demo || (!local && openedNote?.editable === false)
+    field("check-slug").hidden = demo || local || Boolean(currentPath)
+    field("new-private").hidden = demo
+    field("apply-slug").hidden = true
+    field("slug-status").textContent = ""
+    suggestedSlug = null
+  }
+
+  async function refreshPrivate() {
+    if (demo) return
+    const list = field("private-notes")
+    try {
+      const records = production ? await api("private-list") : await listPrivate()
+      list.replaceChildren()
+      for (const record of records.sort((a, b) => b.updated - a.updated)) {
+        const li = document.createElement("li")
+        const open = document.createElement("button")
+        open.type = "button"
+        open.textContent = record.data.title || "(제목 없음)"
+        open.addEventListener("click", () => {
+          if (working || !canLeave()) return
+          void run(async () => {
+            const data = production
+              ? await api("private-note", { query: { id: record.id } })
+              : record.data
+            populate(data)
+            showPanel("writing")
+          })
+        })
+        const remove = document.createElement("button")
+        remove.type = "button"
+        remove.textContent = "삭제"
+        remove.addEventListener(
+          "click",
+          () =>
+            void run(async () => {
+              if (!confirm("선택한 미발행 글을 삭제할까요? Git 이력은 남을 수 있습니다.")) return
+              if (production) {
+                await api("private-delete", {
+                  data: { privateId: record.id, privateRevision: record.revision },
+                })
+              } else await deletePrivate(record.id)
+              if (privateId === record.id) {
+                sessionStorage.removeItem(draftKey("private:" + privateId))
+                sessionStorage.removeItem(activeKey)
+                populate()
+              }
+              await refreshPrivate()
+            }),
+        )
+        li.append(open, remove)
+        list.append(li)
+      }
+      field("private-status").textContent = records.length + "개 저장됨"
+    } catch {
+      field("private-status").textContent = "미발행 목록을 불러오지 못했습니다."
+    }
+  }
+
+  async function persistPrivate() {
+    if (!isPrivate()) throw new Error("비공개 범위를 선택하세요.")
+    const oldKey = draftKey(privateId ? "private:" + privateId : currentPath)
+    if (
+      production &&
+      !confirm("블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?")
+    )
+      return
+    privateId ??= crypto.randomUUID()
+    dirty = true
+    persistDraft()
+    if (production) {
+      const result = await api("private-save", {
+        data: { ...payload(), privateId, privateRevision, acknowledgePublicGitHub: true },
+      })
+      privateRevision = result.revision
+    } else await savePrivate(privateRecord(payload(), images, privateId))
+    dirty = false
+    pendingDraft = false
+    clearTimeout(draftTimer)
+    try {
+      sessionStorage.removeItem(oldKey)
+      sessionStorage.removeItem(draftKey("private:" + privateId))
+      sessionStorage.removeItem(activeKey)
+    } catch {
+      // The explicit draft save already succeeded.
+    }
+    field("discard-draft").hidden = true
+    field("draft-status").textContent = production
+      ? "GitHub 미발행 브랜치에 저장했습니다."
+      : "이 브라우저에 저장했습니다."
+    say(production ? "미발행 저장 완료. 운영 블로그는 변경하지 않았습니다." : "비공개 저장 완료.")
+    await refreshPrivate()
+  }
+
+  async function checkSlug() {
+    if (currentPath || demo || isPrivate()) return true
+    const { category, subcategory, slug } = payload()
+    if (!slugPattern.test(slug)) throw new Error("영문 소문자 URL 이름을 입력하세요.")
+    const result = await api("slug", { query: { category, subcategory, slug } })
+    suggestedSlug = result.available ? null : result.slug
+    field("apply-slug").hidden = result.available
+    field("slug-status").textContent = result.available
+      ? "사용 가능한 URL 이름입니다."
+      : "이미 사용 중인 URL 이름입니다. 추천: " + result.slug
+    return result.available
+  }
+
   function populate(data) {
     clearTimeout(draftTimer)
     form.reset()
     openedNote = data
+    privateId = data?.privateId ?? null
+    privateRevision = data?.privateRevision ?? null
+    field("visibility").value =
+      data?.visibility ?? (production && !data?.path ? "private" : "public")
     currentPath = data?.path ?? null
     revision = data?.revision ?? null
     images = data?.attachments ?? (data?.images ?? []).map((bytes) => ({ bytes }))
@@ -331,7 +472,7 @@ export function startEditor(api, { demo = false } = {}) {
       ...editableCategories().map((item) => new Option(item.name, item.id)),
     )
     if (root) field("document-destination").value = root
-    field("commit").disabled = demo || data?.editable === false
+    visibilityChanged()
     field("draft-status").textContent = data?.localDraft ? "이 탭의 임시 글을 복원했습니다." : ""
     latest = undefined
     field("conflict").hidden = true
@@ -349,10 +490,19 @@ export function startEditor(api, { demo = false } = {}) {
     if (!dirty) return true
     try {
       sessionStorage.setItem(
-        draftKey(currentPath),
-        JSON.stringify({ ...payload(), images: undefined, attachments: images }),
+        draftKey(privateId ? "private:" + privateId : currentPath),
+        JSON.stringify({
+          ...payload(),
+          privateId,
+          privateRevision,
+          images: undefined,
+          attachments: images,
+        }),
       )
-      sessionStorage.setItem(activeKey, JSON.stringify(currentPath ?? "new"))
+      sessionStorage.setItem(
+        activeKey,
+        JSON.stringify(privateId ? "private:" + privateId : (currentPath ?? "new")),
+      )
       pendingDraft = false
       field("draft-status").textContent = "이 탭에 임시 저장했습니다."
       field("discard-draft").hidden = false
@@ -626,6 +776,12 @@ export function startEditor(api, { demo = false } = {}) {
     const controller = new AbortController()
     previewRequest = controller
     try {
+      if (isPrivate()) {
+        previewHtml = privatePreview(body.read())
+        field("preview-status").textContent = "비공개 원문 표시 · 서버 전송 없음"
+        displayPreview()
+        return
+      }
       const result = await api("preview", { data: payload(), signal: controller.signal })
       if (controller.signal.aborted) return
       previewHtml = result.html
@@ -688,7 +844,9 @@ export function startEditor(api, { demo = false } = {}) {
           if (list.length > 12 || size > 2_900_000)
             throw new Error("최대 12개, 합계 2.9 MB까지 첨부할 수 있습니다.")
           const { path, category, subcategory, slug } = payload()
-          const asset = await api("attach", { data: { path, category, subcategory, slug, bytes } })
+          const asset = isPrivate()
+            ? await localImage(bytes, path?.split("/").at(-1).slice(0, -3) ?? slug)
+            : await api("attach", { data: { path, category, subcategory, slug, bytes } })
           images = list
           const found = images.find((image) => image.bytes === bytes)
           found.relative = asset.relative
@@ -720,8 +878,13 @@ export function startEditor(api, { demo = false } = {}) {
         : "GitHub 커밋 " + item.sha
       const failure =
         Object.hasOwn(failureHelp, info.failureStage) && failureHelp[info.failureStage]
+      const autoMergeHelp = {
+        disabled: "GitHub에 글을 보존했습니다. 저장소의 Allow auto-merge 설정을 활성화해야 합니다.",
+        policy: "글을 보존했습니다. 운영 보호 규칙을 확인해야 자동 병합할 수 있습니다.",
+      }
       field("publish-status").textContent =
         ((failure && "GitHub에 저장했습니다. " + failure) ||
+          (info.state === "review" && autoMergeHelp[item.autoMerge]) ||
           (production && productionStage[info.state]) ||
           stage[info.state] ||
           "발행 상태를 확인하는 중입니다.") +
@@ -755,20 +918,27 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   async function submit() {
+    if (isPrivate()) return persistPrivate()
+    if (!(await checkSlug())) {
+      say("추천 URL 이름을 적용하거나 다른 이름을 입력한 뒤 발행하세요.", true)
+      return
+    }
     if (
       production &&
-      !confirm("이 글과 첨부는 공개 GitHub의 검토 요청에 올라갑니다. 운영 발행 검토를 요청할까요?")
+      !confirm("이 글과 첨부를 공개 GitHub에 저장합니다. 검사를 통과하면 자동으로 발행할까요?")
     )
       return
     persistDraft()
     say("GitHub에 저장하고 있습니다.")
-    const previousPath = currentPath
+    const previousPath = privateId ? "private:" + privateId : currentPath
     const data = payload()
     let result
     try {
       result = await api("publish", { data })
     } catch (error) {
-      if (error.status === 409 && error.kind !== "contentValidation") {
+      if (!currentPath && error.status === 409 && error.issue?.rule === "slugCollision") {
+        await checkSlug()
+      } else if (error.status === 409 && error.kind !== "contentValidation") {
         latest = undefined
         field("latest-panel").hidden = true
         field("resolve-conflict").hidden = true
@@ -780,8 +950,13 @@ export function startEditor(api, { demo = false } = {}) {
     if (result.review) {
       lastPublication.review = result.review
       lastPublication.reviewRef = result.reviewRef
+      lastPublication.autoMerge = result.autoMerge
       dirty = false
-      say("운영 발행 검토를 요청했습니다.")
+      say(
+        ["scheduled", "merged"].includes(result.autoMerge)
+          ? "자동 발행을 요청했습니다."
+          : "글을 저장했습니다. 발행 상태에서 검토 요청을 확인하세요.",
+      )
     } else {
       populate({
         ...data,
@@ -842,6 +1017,7 @@ export function startEditor(api, { demo = false } = {}) {
       }
     }
     showPanel(dirty ? "writing" : "library")
+    await refreshPrivate()
     if (lastPublication) void checkPublication()
     await refreshNotes()
   }
@@ -935,9 +1111,45 @@ export function startEditor(api, { demo = false } = {}) {
       }),
   )
   field("category").addEventListener("change", updateSubcategories)
+  field("visibility").addEventListener("change", () => {
+    visibilityChanged()
+    markChanged()
+  })
+  for (const id of ["category", "subcategory", "slug"]) {
+    field(id).addEventListener("input", () => {
+      suggestedSlug = null
+      field("slug-status").textContent = ""
+      field("apply-slug").hidden = true
+    })
+  }
+  field("check-slug").addEventListener("click", () => void run(checkSlug))
+  field("apply-slug").addEventListener("click", () => {
+    if (working || currentPath || !suggestedSlug) return
+    const old = field("slug").value
+    const next = suggestedSlug
+    try {
+      const changed = rebaseAttachments(body.read(), images, old, next)
+      body.reset(changed.markdown)
+      images = changed.attachments
+      field("slug").value = next
+      suggestedSlug = null
+      field("apply-slug").hidden = true
+      field("slug-status").textContent = "추천 URL 이름을 적용했습니다. 본문과 첨부를 확인하세요."
+      markChanged()
+      persistDraft()
+    } catch (error) {
+      say(error.message, true)
+    }
+  })
+  field("new-private").addEventListener("click", () => {
+    if (working || !canLeave()) return
+    populate({ visibility: "private" })
+    showPanel("writing")
+    field("title").focus()
+  })
   field("new-note").addEventListener("click", () => {
     if (working) return
-    if (currentPath) {
+    if (currentPath || privateId) {
       if (!canLeave()) return
       if (!openDraft(null)) populate()
     }
@@ -947,7 +1159,7 @@ export function startEditor(api, { demo = false } = {}) {
   field("notes").addEventListener("click", async (event) => {
     const path = event.target.closest("button[data-path]")?.dataset.path
     if (!path || working) return
-    if (path !== currentPath) {
+    if (path !== currentPath || privateId) {
       await run(async () => {
         if (!canLeave()) return
         if (!openDraft(path)) populate(await api("note", { query: { path } }))
@@ -1013,7 +1225,8 @@ export function startEditor(api, { demo = false } = {}) {
     markChanged()
   })
   field("draft").addEventListener("click", () => {
-    if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
+    if (isPrivate()) void run(persistPrivate)
+    else if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
     else persistDraft()
   })
   field("export-draft").addEventListener("click", () => {
@@ -1029,8 +1242,13 @@ export function startEditor(api, { demo = false } = {}) {
   field("discard-draft").addEventListener("click", () =>
     run(async () => {
       if (!confirm("이 탭의 임시 글을 삭제할까요?")) return
-      const original = currentPath ? await api("note", { query: { path: currentPath } }) : undefined
-      sessionStorage.removeItem(draftKey(currentPath))
+      const original =
+        privateId && production && privateRevision
+          ? await api("private-note", { query: { id: privateId } })
+          : currentPath
+            ? await api("note", { query: { path: currentPath } })
+            : undefined
+      sessionStorage.removeItem(draftKey(privateId ? "private:" + privateId : currentPath))
       sessionStorage.removeItem(activeKey)
       populate(original)
     }),

@@ -6,6 +6,8 @@ import { CmsError, ContentValidationError, safeSha } from "./cms-error.mjs"
 import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
 import { previewTarget } from "./targets.mjs"
+import { scheduleAutomaticPublication } from "./auto-publish.mjs"
+import { publicationFiles } from "./auto-publish-scope.mjs"
 import { editableMetadata, legacyDocumentId, MetadataIssue } from "../content/metadata.mjs"
 import { readContentMarkdown, serializeContentMarkdown } from "../content/frontmatter.mjs"
 import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
@@ -168,7 +170,7 @@ function image(bytes, file) {
   return { path: parent + "/media/" + post + "/" + name, relative, bytes, mime, size: data.length }
 }
 
-function images(input, file) {
+export function images(input, file) {
   const values = input.images ?? []
   if (!Array.isArray(values) || values.length > 12)
     throw new ContentValidationError(400, "첨부 이미지 목록을 확인하세요.")
@@ -416,7 +418,46 @@ export async function preview(input, target = previewTarget, registry = defaultR
   })
 }
 
+export async function suggestNoteSlug(api, input, target = previewTarget) {
+  const store = createGitContentStore(api, target)
+  const snapshot = await readRegistry(store)
+  const { entries, registry } = snapshot
+  const path = notePath(
+    { category: input.category, subcategory: input.subcategory, slug: input.slug },
+    registry,
+  )
+  assertTreeParents(path, entries)
+  const occupied = new Set([...entries.keys()].map(routeKey))
+  const routes = new Set(registry.categories.map((item) => routeKey("/blog/" + item.urlPath)))
+  for (const entry of entries.values()) {
+    if (!isRegularFile(entry) || !validNote(entry.path)) continue
+    const source = sourceForFile(registry, entry.path)
+    if (!source?.enabled || !source.publish) continue
+    const { data } = await readNote(store, entry, { includeDrafts: true })
+    routes.add(routeKey(publicNoteUrl(registry, entry.path, data)))
+    for (const alias of publicNoteAliases(registry, entry.path, data)) routes.add(routeKey(alias))
+  }
+  const available = (candidate) =>
+    !occupied.has(routeKey(candidate)) && !routes.has(routeKey(publicNoteUrl(registry, candidate)))
+  if (available(path)) return { available: true, slug: input.slug, path }
+  for (let i = 2; i <= 100; i++) {
+    const suffix = "-" + i
+    const slug = input.slug.slice(0, 80 - suffix.length).replace(/-+$/, "") + suffix
+    const candidate = notePath(
+      { category: input.category, subcategory: input.subcategory, slug },
+      registry,
+    )
+    if (available(candidate)) return { available: false, slug, path: candidate }
+  }
+  throw new ContentValidationError(
+    409,
+    "사용 가능한 URL 이름을 찾지 못했습니다. 직접 다른 이름을 입력하세요.",
+  )
+}
+
 export async function publish(api, input, now = Date.now(), target = previewTarget) {
+  if (input.visibility !== undefined && input.visibility !== "public")
+    throw new ContentValidationError(400, "비공개 글은 공개 저장소에 발행할 수 없습니다.")
   const body = input.markdown
   if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 160) {
     throw new ContentValidationError(400, "제목은 1~160자로 입력하세요.")
@@ -450,6 +491,14 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   assertTreeParents(path, entries)
   const entry = entries.get(path)
   if (input.path && !entry) throw new CmsError(404, "편집할 기존 문서를 찾을 수 없습니다.")
+  if (!input.path && [...entries.keys()].some((key) => routeKey(key) === routeKey(path))) {
+    const conflict = new ContentValidationError(
+      409,
+      "이미 사용 중인 URL 이름입니다. 다른 이름을 선택하세요.",
+    )
+    conflict.issue = { file: path, line: null, rule: "slugCollision" }
+    throw conflict
+  }
   if (entry && !isRegularFile(entry))
     throw new CmsError(409, "기존 경로를 일반 Markdown 파일과 충돌 없이 저장할 수 없습니다.")
   const expectedRevision = input.revision == null ? null : safeSha(input.revision)
@@ -528,7 +577,23 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   if (revision !== expectedRevision)
     files.push({ path, mode: "100644", type: "blob", sha: revision })
   if (files.length === 0) return { sha: head, revision, path, route, unchanged: true }
-  const saved = await store.commit(snapshot, files, "Publish " + path.slice("content/".length))
-  const record = { revision, path, route, unchanged: false }
-  return { ...record, ...saved }
+  const automatic =
+    target.mode === "production" &&
+    publicationFiles(
+      path,
+      files.map((file) => ({
+        ...file,
+        status: entries.has(file.path) ? "modified" : "added",
+      })),
+    )
+  const saved = await store.commit(snapshot, files, "Publish " + path.slice("content/".length), {
+    automatic,
+  })
+  const record = { revision, path, route, unchanged: false, ...saved }
+  if (target.mode === "production" && saved.review) {
+    record.autoMerge = automatic
+      ? await scheduleAutomaticPublication(api, target, record, files, head)
+      : "manual"
+  }
+  return record
 }
