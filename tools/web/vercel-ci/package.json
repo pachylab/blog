@@ -7,5 +7,14 @@
   },
   "devDependencies": {
     "vercel": "68.0.0"
+  },
+  "overrides": {
+    "@vercel/client": {
+      "minimatch": "5.1.8",
+      "tar-fs": "1.16.6"
+    },
+    "@vercel/routing-utils": {
+      "path-to-regexp": "6.3.0"
+    }
   }
 }
