@@ -80,39 +80,78 @@ export async function publishProduction({
   return candidate
 }
 
-export async function verifyProduction(host, sha, published, request = fetch, pause = delay) {
+async function readProbeBody(response, method) {
+  try {
+    return response ? await response[method]() : null
+  } catch {
+    return null
+  }
+}
+
+export async function verifyProduction(
+  host,
+  sha,
+  published,
+  request = fetch,
+  pause = delay,
+  report = () => {},
+) {
   const origin = "https://" + host
-  const options = { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) }
-  for (let attempt = 0; attempt < (published ? 24 : 3); attempt++) {
-    try {
-      const [marker, home, admin, session] = await Promise.all([
-        request(origin + "/blog/build-version.json?revision=" + sha, options),
-        request(origin + "/blog/", options),
-        request(origin + "/api/admin", options),
-        request(origin + "/api/admin?action=session", options),
-      ])
-      const sessionBody = await session.json()
-      const expectedSession = published
-        ? session.ok &&
-          sessionBody.enabled === true &&
+  const attempts = published ? 24 : 3
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    // An expired signal is permanently aborted. Allocate one for each retry.
+    const options = { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000) }
+    const results = await Promise.allSettled(
+      [
+        "/blog/build-version.json?revision=" + sha,
+        "/blog/",
+        "/api/admin",
+        "/api/admin?action=session",
+      ].map(async (path) => request(origin + path, options)),
+    )
+    const [marker, home, admin, session] = results.map((result) =>
+      result.status === "fulfilled" ? result.value : null,
+    )
+    const [markerBody, homeBody, sessionBody] = await Promise.all([
+      readProbeBody(marker, "json"),
+      readProbeBody(home, "text"),
+      readProbeBody(session, "json"),
+    ])
+    const checks = {
+      revision: marker?.ok === true && markerBody?.revision === sha,
+      home:
+        home?.ok === true &&
+        home.headers.get("content-type")?.includes("text/html") === true &&
+        typeof homeBody === "string" &&
+        homeBody.includes("Pachylab Blog"),
+      admin:
+        admin?.ok === true && admin.headers.get("content-type")?.includes("text/html") === true,
+      session: published
+        ? session?.ok === true &&
+          sessionBody?.enabled === true &&
           sessionBody.authorized === false &&
           sessionBody.mode === "production"
-        : session.status === 403 && sessionBody.error === "설정된 관리자 주소에서 접속하세요."
-      if (
-        marker.ok &&
-        (await marker.json()).revision === sha &&
-        home.ok &&
-        home.headers.get("content-type")?.includes("text/html") &&
-        (await home.text()).includes("Pachylab Blog") &&
-        admin.ok &&
-        admin.headers.get("content-type")?.includes("text/html") &&
-        expectedSession
-      )
-        return true
-    } catch {
-      // Routing and promotion may propagate asynchronously.
+        : session?.status === 403 && sessionBody?.error === "설정된 관리자 주소에서 접속하세요.",
     }
-    await pause(3000)
+    if (Object.values(checks).every(Boolean)) return true
+    if (attempt === 0 || attempt + 1 === attempts) {
+      // Only fixed labels, HTTP status codes and booleans. Never emit response bodies or headers.
+      report({
+        phase: published ? "public" : "staged",
+        attempt: attempt + 1,
+        status: {
+          marker: marker?.status ?? null,
+          home: home?.status ?? null,
+          admin: admin?.status ?? null,
+          session: session?.status ?? null,
+        },
+        checks,
+        sessionEnabled: sessionBody?.enabled === true,
+        sessionUnauthenticated: sessionBody?.authorized === false,
+        sessionProduction: sessionBody?.mode === "production",
+      })
+    }
+    if (attempt + 1 < attempts) await pause(3000)
   }
   return false
 }
@@ -170,7 +209,10 @@ async function run() {
       sha: GITHUB_SHA,
       checkBranch,
       lookup,
-      verify: verifyProduction,
+      verify: (host, revision, published) =>
+        verifyProduction(host, revision, published, fetch, delay, (diagnostic) =>
+          console.warn("Production smoke check: " + JSON.stringify(diagnostic)),
+        ),
       async stage(sha) {
         const archiveDates = await createArchiveDates(sha)
         const archive = join(scratch, "source.tar")
