@@ -10,6 +10,7 @@ import {
   openNote,
   preview,
   publish,
+  suggestNoteSlug,
 } from "../tools/web/content.mjs"
 import { changeDocument, changeStructure, getStructure } from "../tools/web/online-structure.mjs"
 import { changeTemplate } from "../tools/web/online-templates.mjs"
@@ -133,6 +134,9 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         return respond(res, 200, await listNotes(api, url.searchParams.get("q") ?? "", target))
       if (req.method === "GET" && action === "note")
         return respond(res, 200, await openNote(api, url.searchParams.get("path"), target))
+      if (req.method === "GET" && action === "slug") {
+        return respond(res, 200, await suggestNoteSlug(api, Object.fromEntries(url.searchParams), target))
+      }
       if (req.method === "GET" && action === "status") {
         return respond(
           res,

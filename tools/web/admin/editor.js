@@ -1,6 +1,15 @@
 import { markdownInput } from "./markdown-input.js"
 import { templateManagement } from "./templates.js"
 import { structureManagement } from "./structure.js"
+import {
+  deletePrivate,
+  listPrivate,
+  localImage,
+  privatePreview,
+  privateRecord,
+  rebaseAttachments,
+  savePrivate,
+} from "./private-drafts.js"
 
 const field = (id) => document.getElementById(id)
 const loginErrors = new Map([
@@ -157,7 +166,10 @@ export function startEditor(api, { demo = false } = {}) {
   let latest
   let lastPublication
   let production = false
+  let privateId = null
+  let suggestedSlug = null
   let publicationTimer
+  const isPrivate = () => field("visibility").value === "private"
   const compactWorkspace = matchMedia("(max-width: 55rem)")
   const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
   const templates = templateManagement(api, demo)
@@ -229,6 +241,7 @@ export function startEditor(api, { demo = false } = {}) {
       metadata.references = references
     return {
       path: currentPath,
+      visibility: isPrivate() ? "private" : "public",
       revision,
       category: field("category").value,
       subcategory: field("subcategory").value.trim(),
@@ -257,10 +270,86 @@ export function startEditor(api, { demo = false } = {}) {
     location.textContent = path || ""
   }
 
+  function visibilityChanged() {
+    const local = isPrivate()
+    field("visibility-help").textContent = local
+      ? "본문과 이미지가 서버에 전송되지 않습니다. 브라우저에 저장하며 다른 기기와 동기화되지 않습니다."
+      : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 공개 글은 비공개 초안 저장으로 회수되지 않습니다."
+    field("commit").textContent = local ? "비공개 저장" : production ? "운영 자동 발행" : "GitHub 저장 및 발행 요청"
+    field("commit").disabled = demo || (!local && openedNote?.editable === false)
+    field("check-slug").hidden = demo || local || Boolean(currentPath)
+    field("new-private").hidden = demo
+    field("apply-slug").hidden = true
+    field("slug-status").textContent = ""
+    suggestedSlug = null
+  }
+
+  async function refreshPrivate() {
+    if (demo) return
+    const list = field("private-notes")
+    try {
+      const records = await listPrivate()
+      list.replaceChildren()
+      for (const record of records.sort((a, b) => b.updated - a.updated)) {
+        const li = document.createElement("li")
+        const open = document.createElement("button")
+        open.type = "button"
+        open.textContent = record.data.title || "(제목 없음)"
+        open.addEventListener("click", () => {
+          if (working || !canLeave()) return
+          populate({ ...record.data, localDraft: true })
+          showPanel("writing")
+        })
+        const remove = document.createElement("button")
+        remove.type = "button"
+        remove.textContent = "삭제"
+        remove.addEventListener("click", () => void run(async () => {
+          if (!confirm("이 브라우저의 비공개 초안을 삭제할까요?")) return
+          await deletePrivate(record.id)
+          if (privateId === record.id) privateId = null
+          await refreshPrivate()
+        }))
+        li.append(open, remove)
+        list.append(li)
+      }
+      field("private-status").textContent = records.length + "개 저장됨"
+    } catch {
+      field("private-status").textContent = "브라우저 비공개 저장소를 열지 못했습니다."
+    }
+  }
+
+  async function persistPrivate() {
+    if (!isPrivate()) throw new Error("비공개 범위를 선택하세요.")
+    const id = privateId ?? crypto.randomUUID()
+    await savePrivate(privateRecord(payload(), images, id))
+    privateId = id
+    dirty = false
+    pendingDraft = false
+    clearTimeout(draftTimer)
+    field("draft-status").textContent = "이 브라우저에 비공개로 저장했습니다."
+    say("비공개 저장 완료. GitHub에는 전송하지 않았습니다.")
+    await refreshPrivate()
+  }
+
+  async function checkSlug() {
+    if (currentPath || demo || isPrivate()) return true
+    const { category, subcategory, slug } = payload()
+    if (!slugPattern.test(slug)) throw new Error("영문 소문자 URL 이름을 입력하세요.")
+    const result = await api("slug", { query: { category, subcategory, slug } })
+    suggestedSlug = result.available ? null : result.slug
+    field("apply-slug").hidden = result.available
+    field("slug-status").textContent = result.available
+      ? "사용 가능한 URL 이름입니다."
+      : "이미 사용 중인 URL 이름입니다. 추천: " + result.slug
+    return result.available
+  }
+
   function populate(data) {
     clearTimeout(draftTimer)
     form.reset()
     openedNote = data
+    privateId = data?.privateId ?? null
+    field("visibility").value = data?.visibility ?? (production && !data?.path ? "private" : "public")
     currentPath = data?.path ?? null
     revision = data?.revision ?? null
     images = data?.attachments ?? (data?.images ?? []).map((bytes) => ({ bytes }))
@@ -336,7 +425,7 @@ export function startEditor(api, { demo = false } = {}) {
       ...editableCategories().map((item) => new Option(item.name, item.id)),
     )
     if (root) field("document-destination").value = root
-    field("commit").disabled = demo || data?.editable === false
+    visibilityChanged()
     field("draft-status").textContent = data?.localDraft ? "이 탭의 임시 글을 복원했습니다." : ""
     latest = undefined
     field("conflict").hidden = true
@@ -355,7 +444,7 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       sessionStorage.setItem(
         draftKey(currentPath),
-        JSON.stringify({ ...payload(), images: undefined, attachments: images }),
+        JSON.stringify({ ...payload(), privateId, images: undefined, attachments: images }),
       )
       sessionStorage.setItem(activeKey, JSON.stringify(currentPath ?? "new"))
       pendingDraft = false
@@ -631,6 +720,12 @@ export function startEditor(api, { demo = false } = {}) {
     const controller = new AbortController()
     previewRequest = controller
     try {
+      if (isPrivate()) {
+        previewHtml = privatePreview(body.read())
+        field("preview-status").textContent = "비공개 원문 표시 · 서버 전송 없음"
+        displayPreview()
+        return
+      }
       const result = await api("preview", { data: payload(), signal: controller.signal })
       if (controller.signal.aborted) return
       previewHtml = result.html
@@ -693,7 +788,9 @@ export function startEditor(api, { demo = false } = {}) {
           if (list.length > 12 || size > 2_900_000)
             throw new Error("최대 12개, 합계 2.9 MB까지 첨부할 수 있습니다.")
           const { path, category, subcategory, slug } = payload()
-          const asset = await api("attach", { data: { path, category, subcategory, slug, bytes } })
+          const asset = isPrivate()
+            ? await localImage(bytes, path?.split("/").at(-1).slice(0, -3) ?? slug)
+            : await api("attach", { data: { path, category, subcategory, slug, bytes } })
           images = list
           const found = images.find((image) => image.bytes === bytes)
           found.relative = asset.relative
@@ -765,6 +862,11 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   async function submit() {
+    if (isPrivate()) return persistPrivate()
+    if (!(await checkSlug())) {
+      say("추천 URL 이름을 적용하거나 다른 이름을 입력한 뒤 발행하세요.", true)
+      return
+    }
     if (
       production &&
       !confirm("이 글과 첨부를 공개 GitHub에 저장합니다. 검사를 통과하면 자동으로 발행할까요?")
@@ -778,7 +880,9 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       result = await api("publish", { data })
     } catch (error) {
-      if (error.status === 409 && error.kind !== "contentValidation") {
+      if (!currentPath && error.status === 409 && error.issue?.rule === "slugCollision") {
+        await checkSlug()
+      } else if (error.status === 409 && error.kind !== "contentValidation") {
         latest = undefined
         field("latest-panel").hidden = true
         field("resolve-conflict").hidden = true
@@ -857,6 +961,7 @@ export function startEditor(api, { demo = false } = {}) {
       }
     }
     showPanel(dirty ? "writing" : "library")
+    await refreshPrivate()
     if (lastPublication) void checkPublication()
     await refreshNotes()
   }
@@ -950,9 +1055,45 @@ export function startEditor(api, { demo = false } = {}) {
       }),
   )
   field("category").addEventListener("change", updateSubcategories)
+  field("visibility").addEventListener("change", () => {
+    visibilityChanged()
+    markChanged()
+  })
+  for (const id of ["category", "subcategory", "slug"]) {
+    field(id).addEventListener("input", () => {
+      suggestedSlug = null
+      field("slug-status").textContent = ""
+      field("apply-slug").hidden = true
+    })
+  }
+  field("check-slug").addEventListener("click", () => void run(checkSlug))
+  field("apply-slug").addEventListener("click", () => {
+    if (working || currentPath || !suggestedSlug) return
+    const old = field("slug").value
+    const next = suggestedSlug
+    try {
+      const changed = rebaseAttachments(body.read(), images, old, next)
+      body.reset(changed.markdown)
+      images = changed.attachments
+      field("slug").value = next
+      suggestedSlug = null
+      field("apply-slug").hidden = true
+      field("slug-status").textContent = "추천 URL 이름을 적용했습니다. 본문과 첨부를 확인하세요."
+      markChanged()
+      persistDraft()
+    } catch (error) {
+      say(error.message, true)
+    }
+  })
+  field("new-private").addEventListener("click", () => {
+    if (working || !canLeave()) return
+    populate({ visibility: "private" })
+    showPanel("writing")
+    field("title").focus()
+  })
   field("new-note").addEventListener("click", () => {
     if (working) return
-    if (currentPath) {
+    if (currentPath || privateId) {
       if (!canLeave()) return
       if (!openDraft(null)) populate()
     }
@@ -1028,7 +1169,8 @@ export function startEditor(api, { demo = false } = {}) {
     markChanged()
   })
   field("draft").addEventListener("click", () => {
-    if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
+    if (isPrivate()) void run(persistPrivate)
+    else if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
     else persistDraft()
   })
   field("export-draft").addEventListener("click", () => {

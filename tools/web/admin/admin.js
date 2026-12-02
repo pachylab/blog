@@ -17,6 +17,7 @@ async function api(action, { query, data, signal } = {}) {
     const error = new Error(result.error ?? "관리자 요청에 실패했습니다.")
     error.status = response.status
     error.kind = result.kind
+    error.issue = result.issue
     throw error
   }
   return result
