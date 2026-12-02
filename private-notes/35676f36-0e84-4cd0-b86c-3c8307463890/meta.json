@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "35676f36-0e84-4cd0-b86c-3c8307463890",
+  "updated": 1796247856701,
+  "title": "test2fix",
+  "category": "physical-ai",
+  "subcategory": "",
+  "slug": "test2",
+  "path": "content/physical-ai/test2.md",
+  "revision": "6ac317b33528eaeb04daae0bca2587969b1452bc",
+  "tags": [],
+  "metadata": {
+    "type": "technical-note",
+    "created": "2026-12-02"
+  },
+  "assets": []
+}
