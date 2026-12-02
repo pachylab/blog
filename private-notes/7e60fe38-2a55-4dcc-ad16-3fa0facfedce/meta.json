@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "7e60fe38-2a55-4dcc-ad16-3fa0facfedce",
+  "updated": 1796220233155,
+  "title": "비공개 테스트",
+  "category": "physical-ai",
+  "subcategory": "",
+  "slug": "test",
+  "path": null,
+  "revision": null,
+  "tags": [],
+  "metadata": {
+    "type": "technical-note"
+  },
+  "assets": []
+}
