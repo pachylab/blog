@@ -725,12 +725,13 @@ export function startEditor(api, { demo = false } = {}) {
         : "GitHub 커밋 " + item.sha
       const failure =
         Object.hasOwn(failureHelp, info.failureStage) && failureHelp[info.failureStage]
+      const autoMergeHelp = {
+        disabled: "GitHub에 글을 보존했습니다. 저장소의 Allow auto-merge 설정을 활성화해야 합니다.",
+        policy: "글을 보존했습니다. 운영 보호 규칙을 확인해야 자동 병합할 수 있습니다.",
+      }
       field("publish-status").textContent =
         ((failure && "GitHub에 저장했습니다. " + failure) ||
-          (info.state === "review" && item.autoMerge === "disabled" &&
-            "GitHub에 글을 보존했습니다. 저장소의 Allow auto-merge 설정을 활성화해야 합니다.") ||
-          (info.state === "review" && item.autoMerge === "policy" &&
-            "글을 보존했습니다. 운영 보호 규칙을 확인해야 자동 병합할 수 있습니다.") ||
+          (info.state === "review" && autoMergeHelp[item.autoMerge]) ||
           (production && productionStage[info.state]) ||
           stage[info.state] ||
           "발행 상태를 확인하는 중입니다.") +

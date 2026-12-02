@@ -20,8 +20,7 @@ export function protectedPublication(rules) {
         rule.type === "required_status_checks" &&
         rule.parameters?.strict_required_status_checks_policy === true &&
         rule.parameters.required_status_checks?.some(
-          (check) =>
-            check.context === "release-check" && check.integration_id === requiredCheckApp,
+          (check) => check.context === "release-check" && check.integration_id === requiredCheckApp,
         ),
     )
   )
@@ -49,9 +48,7 @@ async function checksPassed(api, pull) {
     event: "pull_request",
     per_page: "10",
   })
-  const { workflow_runs: runs } = await api(
-    gitRoot + "/actions/workflows/deploy.yaml/runs?" + query,
-  )
+  const { workflow_runs: runs } = await api(gitRoot + "/actions/workflows/deploy.yaml/runs?" + query)
   const run = runs?.find(
     (item) =>
       item.head_sha === pull.head.sha &&
@@ -68,9 +65,7 @@ async function checksPassed(api, pull) {
     return false
   }
   const { jobs } = await api(gitRoot + "/actions/runs/" + run.id + "/jobs?per_page=100")
-  return jobs?.some(
-    (job) => job.name === "release-check" && job.conclusion === "success",
-  )
+  return jobs?.some((job) => job.name === "release-check" && job.conclusion === "success")
 }
 
 // Only the authenticated article-publish endpoint calls this after a validated save.
@@ -114,9 +109,7 @@ export async function scheduleAutomaticPublication(api, target, receipt, files, 
     }))
     if (
       !publicationFiles(receipt.path, scope) ||
-      changed.some(
-        (file) => expected.get(file.filename)?.sha !== file.sha || file.previous_filename,
-      )
+      changed.some((file) => expected.get(file.filename)?.sha !== file.sha || file.previous_filename)
     ) {
       return "manual"
     }

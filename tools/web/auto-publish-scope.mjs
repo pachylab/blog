@@ -58,8 +58,7 @@ export function publicationFiles(note, files) {
 }
 
 export function scopeFromGit(base, head, ref, git) {
-  if (!shaPattern.test(base) || !shaPattern.test(head) || !autoReviewPattern.test(ref))
-    return false
+  if (!shaPattern.test(base) || !shaPattern.test(head) || !autoReviewPattern.test(ref)) return false
   const [commit, ...parents] = git("rev-list", "--parents", "-n", "1", head).trim().split(" ")
   if (commit !== head || parents.length !== 1 || parents[0] !== base) return false
   const tree = git("show", "-s", "--format=%T", head).trim()
@@ -83,8 +82,7 @@ export function scopeFromGit(base, head, ref, git) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [base, head, ref] = process.argv.slice(2)
-  const git = (...args) =>
-    execFileSync("git", args, { encoding: "utf8", maxBuffer: 1024 * 1024 })
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1024 * 1024 })
   if (!scopeFromGit(base, head, ref, git)) {
     console.error("Automatic publication requires an unchanged content-only CMS commit.")
     process.exitCode = 1
