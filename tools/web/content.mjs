@@ -508,7 +508,11 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
       "GitHub에 더 최신 글이 있습니다. 현재 내용을 보관한 뒤 최신 글을 다시 열어 주세요.",
     )
   }
-  const previous = entry && (await readNote(store, entry))
+  const previous =
+    entry && (await readNote(store, entry, { includeDrafts: input.restorePrivate === true }))
+  const restoring = previous && (previous.data.draft === true || previous.data.draft === "true")
+  if (restoring && (!input.path || input.restorePrivate !== true))
+    throw new CmsError(409, "저장한 비공개 글을 열어 다시 공개하세요.")
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(now)
   let data
   try {
@@ -518,7 +522,9 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
         .update(head + "\0" + path)
         .digest("hex")
         .slice(0, 40)
-    data = editableMetadata(previous?.data ?? { contentId: newId }, input, {
+    const basis = previous ? { ...previous.data } : { contentId: newId }
+    if (restoring) delete basis.draft
+    data = editableMetadata(basis, input, {
       isNew: !previous,
       date: today,
       file: path,
@@ -532,7 +538,7 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   const previousAliases = previous ? publicNoteAliases(registry, path, previous.data) : []
   if (previousAliases.some((alias) => !aliases.includes(alias)))
     throw new ContentValidationError(409, "기존 공개 별칭은 삭제할 수 없습니다.")
-  if (!previous || aliases.length !== previousAliases.length) {
+  if (!previous || restoring || aliases.length !== previousAliases.length) {
     const routes = [route, ...aliases]
     for (const category of registry.categories) {
       if (

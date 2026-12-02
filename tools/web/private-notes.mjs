@@ -1,5 +1,17 @@
+import { createHash } from "node:crypto"
 import { CmsError, ContentValidationError, safeSha } from "./cms-error.mjs"
-import { images, notePath, validNote } from "./content.mjs"
+import {
+  images,
+  notePath,
+  publicNoteAliases,
+  publicNoteUrl,
+  readNote,
+  requireWritableSource,
+  validNote,
+} from "./content.mjs"
+import { serializeContentMarkdown } from "../content/frontmatter.mjs"
+import { scheduleAutomaticPublication } from "./auto-publish.mjs"
+import { publicationFiles } from "./auto-publish-scope.mjs"
 import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
 import { gitRoot, productionTarget } from "./targets.mjs"
@@ -68,12 +80,58 @@ async function readMetadata(state, root) {
   }
 }
 
+const isHidden = (note) => note.data.draft === true || note.data.draft === "true"
+const ownedMedia = (path) =>
+  path.slice(0, path.lastIndexOf("/") + 1) + "media/" + path.split("/").at(-1).slice(0, -3) + "/"
+
+export function hiddenMarkdown(note) {
+  const raw = serializeContentMarkdown({ ...note.data, draft: true }, note.content)
+  if (Buffer.byteLength(raw) > maxBody)
+    throw new CmsError(413, "비공개 전환할 글의 용량을 확인하세요.")
+  return raw
+}
+
+function blobRevision(raw) {
+  const bytes = Buffer.from(raw)
+  return createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex")
+}
+
+function requireLinkedPath(path) {
+  if (
+    !validNote(path) ||
+    /\/(?:_?index)\.md$/i.test(path) ||
+    path === "content/about.md"
+  ) {
+    throw new CmsError(400, "일반 게시글만 비공개로 전환할 수 있습니다.")
+  }
+}
+
+// A saved draft may predate the visibility-only commit. Advance its revision
+// only if the current hidden blob is exactly the expected transformation.
+async function linkedNote(store, state, path, revision) {
+  requireLinkedPath(path)
+  requireWritableSource(state.registry, path)
+  const entry = state.entries.get(path)
+  const note = await readNote(store, entry, { includeDrafts: true })
+  const expected = safeSha(revision)
+  if (note.revision === expected) return note
+  if (isHidden(note)) {
+    const original = await readNote(
+      store,
+      { path, type: "blob", mode: "100644", sha: expected, size: 0 },
+      { includeDrafts: true },
+    )
+    if (!isHidden(original) && blobRevision(hiddenMarkdown(original)) === note.revision) return note
+  }
+  throw new CmsError(409, "공개 글이 변경되었습니다. 기존 글의 최신 내용을 확인하세요.")
+}
+
 function summary(meta, entry) {
   return {
     id: meta.id,
     revision: safeSha(entry.sha),
     updated: meta.updated,
-    data: { title: meta.title, category: meta.category, slug: meta.slug },
+    data: { title: meta.title, category: meta.category, slug: meta.slug, path: meta.path },
   }
 }
 
@@ -125,7 +183,20 @@ export async function openPrivateNote(api, id) {
       throw new CmsError(422, "초안의 첨부 이미지가 변경되었습니다.")
     attachments.push({ bytes: checked.bytes, relative: checked.relative, size: checked.size })
   }
-  const { schema, id: privateId, assets, updated, ...data } = meta
+  const { schema, id: privateId, assets, originalMedia, updated, ...data } = meta
+  if (data.path) {
+    const store = createGitContentStore(api, productionTarget)
+    const publicState = await readRegistry(store)
+    try {
+      const note = await linkedNote(store, publicState, data.path, data.revision)
+      data.revision = note.revision
+      data.hidden = isHidden(note)
+      data.route = publicNoteUrl(publicState.registry, data.path, note.data)
+    } catch (error) {
+      if (error.status !== 409 && error.status !== 404) throw error
+      data.sourceChanged = true
+    }
+  }
   return {
     ...data,
     visibility: "private",
@@ -158,8 +229,10 @@ export async function savePrivateNote(api, input, now = Date.now()) {
   }
   const state = await snapshot(api)
   draftVersion(state, root, input.privateRevision)
-  const { registry } = await readRegistry(createGitContentStore(api, productionTarget))
-  const path = notePath(input, registry)
+  const publicStore = createGitContentStore(api, productionTarget)
+  const publicState = await readRegistry(publicStore)
+  const path = notePath(input, publicState.registry)
+  const linked = input.path ? await linkedNote(publicStore, publicState, path, input.revision) : null
   const assets = images(input, path)
   const post = path.split("/").at(-1).slice(0, -3)
   const metadata = {}
@@ -179,6 +252,19 @@ export async function savePrivateNote(api, input, now = Date.now()) {
   for (const key of keys) {
     if (Object.hasOwn(input.metadata ?? {}, key)) metadata[key] = input.metadata[key]
   }
+  const media = ownedMedia(path)
+  const originalMedia = linked
+    ? [...publicState.entries.values()]
+        .filter((entry) => entry.path.startsWith(media) && entry.type !== "tree")
+        .map((entry) => {
+          if (!isRegularFile(entry)) throw new CmsError(409, "원본 첨부 경로가 올바르지 않습니다.")
+          const name = entry.path.slice(media.length)
+          if (!name.split("/").every((part) => part && part !== "." && part !== ".."))
+            throw new CmsError(409, "원본 첨부 경로가 올바르지 않습니다.")
+          return { name, sha: safeSha(entry.sha), size: entry.size }
+        })
+    : []
+  if (originalMedia.length > 200) throw new CmsError(413, "원본 첨부 파일 수를 확인하세요.")
   const meta = {
     schema: 1,
     id: input.privateId,
@@ -188,9 +274,10 @@ export async function savePrivateNote(api, input, now = Date.now()) {
     subcategory: input.subcategory ?? "",
     slug: post,
     path: input.path ?? null,
-    revision: input.path ? safeSha(input.revision) : null,
+    revision: linked?.revision ?? null,
     tags: input.tags,
     metadata,
+    originalMedia,
     assets: assets.map((asset) => ({
       name: asset.path.split("/").at(-1),
       size: asset.size,
@@ -214,6 +301,15 @@ export async function savePrivateNote(api, input, now = Date.now()) {
     await add(root + "/media/" + post + "/" + asset.path.split("/").at(-1), asset.bytes)
   }
   const keep = new Set(files.map((file) => file.path))
+  for (const asset of originalMedia) {
+    const path = root + "/media/" + post + "/" + asset.name
+    if (keep.has(path)) continue
+    assertTreeParents(path, state.entries)
+    if (state.entries.has(path) && !isRegularFile(state.entries.get(path)))
+      throw new CmsError(409, "원본 첨부 경로가 다른 파일과 충돌합니다.")
+    files.push({ path, mode: "100644", type: "blob", sha: asset.sha })
+    keep.add(path)
+  }
   for (const entry of state.entries.values()) {
     if (entry.path.startsWith(root + "/") && entry.type !== "tree" && !keep.has(entry.path)) {
       if (!isRegularFile(entry)) throw new CmsError(409, "초안에 일반 파일이 아닌 항목이 있습니다.")
@@ -226,6 +322,57 @@ export async function savePrivateNote(api, input, now = Date.now()) {
   const entry = result.tree?.find((item) => item.path === root && item.type === "tree")
   if (result.truncated || !entry) throw new CmsError(502, "저장한 초안 버전을 다시 확인하세요.")
   return { ...summary(meta, entry), sha: saved.sha }
+}
+
+// The archive must exist at the exact confirmed revision before any public
+// change is proposed. Only one regular Markdown blob changes on v4.
+export async function unpublishPrivateNote(api, input) {
+  if (input.confirmUnpublish !== true)
+    throw new ContentValidationError(400, "공개 취소를 확인하세요.")
+  const root = draftPath(input.privateId)
+  const archived = await snapshot(api)
+  if (!draftVersion(archived, root, input.privateRevision))
+    throw new CmsError(404, "저장한 비공개 초안을 찾을 수 없습니다.")
+  const meta = await readMetadata(archived, root)
+  requireLinkedPath(meta.path)
+  if (!isRegularFile(archived.entries.get(root + "/note.md")))
+    throw new CmsError(422, "비공개 초안의 본문이 없습니다.")
+  const store = createGitContentStore(api, productionTarget)
+  await store.ensureWritable()
+  const state = await readRegistry(store)
+  const note = await linkedNote(store, state, meta.path, meta.revision)
+  const path = meta.path
+  const route = publicNoteUrl(state.registry, path, note.data)
+  if (isHidden(note)) {
+    return { sha: state.head, revision: note.revision, path, route, intent: "unpublish" }
+  }
+  const raw = hiddenMarkdown(note)
+  const revision = await store.createBlob(Buffer.from(raw).toString("base64"))
+  if (revision !== blobRevision(raw))
+    throw new CmsError(502, "공개 취소 버전을 확인할 수 없습니다.")
+  const files = [{ path, mode: "100644", type: "blob", sha: revision }]
+  const automatic = publicationFiles(path, [{ ...files[0], status: "modified" }])
+  const saved = await store.commit(state, files, "Publish " + path.slice("content/".length), {
+    automatic,
+  })
+  const receipt = { ...saved, path, route, revision, intent: "unpublish" }
+  receipt.autoMerge = automatic
+    ? await scheduleAutomaticPublication(api, productionTarget, receipt, files, state.head)
+    : "manual"
+  return receipt
+}
+
+export async function hiddenNoteRoutes(api, path, revision) {
+  requireLinkedPath(path)
+  const store = createGitContentStore(api, productionTarget)
+  const state = await readRegistry(store)
+  const note = await readNote(store, state.entries.get(path), { includeDrafts: true })
+  if (!isHidden(note) || note.revision !== safeSha(revision))
+    throw new CmsError(409, "운영 소스의 미발행 버전이 변경되었습니다.")
+  return [
+    publicNoteUrl(state.registry, path, note.data),
+    ...publicNoteAliases(state.registry, path, note.data),
+  ]
 }
 
 export async function deletePrivateNote(api, input) {

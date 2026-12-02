@@ -1,7 +1,7 @@
 import { CmsError, safeSha } from "./cms-error.mjs"
 import { postUrl, validNote } from "./content.mjs"
 import { reviewStatus } from "./review.mjs"
-import { gitRoot, repository } from "./targets.mjs"
+import { gitRoot, pagesOrigin, repository } from "./targets.mjs"
 
 async function servedPage(origin, path, sha, request, resolveRoute) {
   try {
@@ -25,7 +25,42 @@ async function servedPage(origin, path, sha, request, resolveRoute) {
   }
 }
 
-async function productionState(api, target, run, sha, path, request, resolveRoute) {
+export async function verifyUnpublished(target, sha, routes, request = fetch) {
+  if (
+    !Array.isArray(routes) ||
+    !routes.length ||
+    !routes.every((route) => typeof route === "string" && route.startsWith("/blog/"))
+  )
+    return false
+  try {
+    const origins = [...new Set([target.blogOrigin, target.legacyAdminOrigin, pagesOrigin])]
+    const verified = await Promise.all(
+      origins.map(async (origin) => {
+        const options = {
+          cache: "no-store",
+          redirect: "manual",
+          signal: AbortSignal.timeout(6_000),
+        }
+        const marker = await request(origin + "/blog/build-version.json?revision=" + sha, options)
+        if (!marker.ok || (await marker.json()).revision !== sha) return false
+        const pages = await Promise.all(
+          routes.map((route) => {
+            const url = new URL(route, origin)
+            if (url.origin !== origin) throw new Error("Invalid public route")
+            url.searchParams.set("revision", sha)
+            return request(url.href, { ...options, method: "HEAD" })
+          }),
+        )
+        return pages.every((page) => [404, 410].includes(page.status))
+      }),
+    )
+    return verified.every(Boolean)
+  } catch {
+    return false
+  }
+}
+
+async function productionState(api, target, run, sha, path, request, resolveRoute, withdrawing) {
   // Pages is a temporary compatibility deployment, not the publication authority.
   const { jobs } = await api(
     gitRoot + "/actions/runs/" + Number(run.id) + "/jobs?filter=all&per_page=100",
@@ -58,6 +93,14 @@ async function productionState(api, target, run, sha, path, request, resolveRout
     }
   }
   if (build?.conclusion !== "success") return { state: "unconfirmed" }
+  if (withdrawing) {
+    const pages = latest.find((job) => job.name === "deploy-pages")
+    if (pages?.conclusion && pages.conclusion !== "success") return { state: "deploymentFailed" }
+    if (pages?.conclusion !== "success") return { state: "deploying" }
+    const routes = await resolveRoute(path)
+    const hidden = await verifyUnpublished(target, sha, routes, request)
+    return { state: hidden ? "unpublished" : await pendingState(api, target, sha, "deploying") }
+  }
   return (
     (await servedPage(target.blogOrigin, path, sha, request, resolveRoute)) ?? {
       state: await pendingState(api, target, sha, "deploying"),
@@ -169,6 +212,7 @@ async function previewState(api, target, run, sha, path, request, resolveRoute) 
 
 export async function publication(api, input, target, request = fetch, resolveRoute = postUrl) {
   const { path } = input
+  const withdrawing = target.mode === "production" && input.intent === "unpublish"
   let sha = safeSha(input.sha)
   if (!validNote(path)) throw new CmsError(400, "게시글 주소를 확인하세요.")
   const result = {}
@@ -234,6 +278,6 @@ export async function publication(api, input, target, request = fetch, resolveRo
   }
   return {
     ...result,
-    ...(await productionState(api, target, run, sha, path, request, resolveRoute)),
+    ...(await productionState(api, target, run, sha, path, request, resolveRoute, withdrawing)),
   }
 }

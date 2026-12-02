@@ -19,9 +19,11 @@ import { readRegistry } from "../tools/web/registry-state.mjs"
 import { ContentValidationError } from "../tools/web/cms-error.mjs"
 import {
   deletePrivateNote,
+  hiddenNoteRoutes,
   listPrivateNotes,
   openPrivateNote,
   savePrivateNote,
+  unpublishPrivateNote,
 } from "../tools/web/private-notes.mjs"
 import {
   authorizedSession,
@@ -141,13 +143,18 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
           return respond(res, 200, await listPrivateNotes(api))
         if (req.method === "GET" && action === "private-note")
           return respond(res, 200, await openPrivateNote(api, url.searchParams.get("id")))
-        if (req.method === "POST" && ["private-save", "private-delete"].includes(action)) {
+        if (
+          req.method === "POST" &&
+          ["private-save", "private-delete", "private-unpublish"].includes(action)
+        ) {
           const input = await json(req)
           await verifyWriter(api, session, config)
           const result =
             action === "private-save"
               ? await savePrivateNote(api, input, now())
-              : await deletePrivateNote(api, input)
+              : action === "private-unpublish"
+                ? await unpublishPrivateNote(api, input)
+                : await deletePrivateNote(api, input)
           return respond(res, 200, result)
         }
       }
@@ -173,7 +180,10 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
             Object.fromEntries(url.searchParams),
             target.mode === "preview" ? { ...target, blogOrigin: config.origin } : target,
             request,
-            async (path) => (await openNote(api, path, target)).route,
+            async (path) =>
+              target.mode === "production" && url.searchParams.get("intent") === "unpublish"
+                ? hiddenNoteRoutes(api, path, url.searchParams.get("revision"))
+                : (await openNote(api, path, target)).route,
           ),
         )
       }

@@ -86,9 +86,11 @@ const productionStage = {
   deploying: "Vercel에서 이 운영 커밋을 배포하고 있습니다.",
   deploymentFailed: "운영 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
   published: "운영 블로그에 발행했습니다.",
+  unpublished: "공식 블로그와 Pages에서 글이 내려간 것을 확인했습니다.",
 }
 const finalStages = new Set([
   "published",
+  "unpublished",
   "manualPublished",
   "credentialsRequired",
   "buildFailed",
@@ -246,6 +248,7 @@ export function startEditor(api, { demo = false } = {}) {
     return {
       path: currentPath,
       visibility: isPrivate() ? "private" : "public",
+      restorePrivate: Boolean(privateId && currentPath && !isPrivate()),
       revision,
       category: field("category").value,
       subcategory: field("subcategory").value.trim(),
@@ -278,15 +281,19 @@ export function startEditor(api, { demo = false } = {}) {
     const local = isPrivate()
     field("visibility-help").textContent = local
       ? production
-        ? "블로그에는 발행하지 않습니다. 공개 GitHub의 미발행 브랜치에 저장되므로 누구나 GitHub에서 읽을 수 있습니다."
+        ? currentPath
+          ? "비공개 초안을 저장한 뒤 운영에서 공개를 취소합니다. GitHub 원문과 이력은 공개 상태입니다."
+          : "블로그에는 발행하지 않습니다. 공개 GitHub의 미발행 브랜치에 저장됩니다."
         : "개발 환경에서는 이 브라우저에만 저장합니다."
-      : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 공개 글은 비공개 초안 저장으로 회수되지 않습니다."
+      : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 URL은 유지합니다."
     field("commit").textContent = local
-      ? "비공개 저장"
+      ? production && currentPath
+        ? "비공개 저장 및 공개 취소"
+        : "비공개 저장"
       : production
         ? "운영 자동 발행"
         : "GitHub 저장 및 발행 요청"
-    field("commit").disabled = demo || (!local && openedNote?.editable === false)
+    field("commit").disabled = demo || openedNote?.editable === false
     field("check-slug").hidden = demo || local || Boolean(currentPath || pendingReview)
     field("new-private").hidden = demo
     field("apply-slug").hidden = true
@@ -348,9 +355,17 @@ export function startEditor(api, { demo = false } = {}) {
   async function persistPrivate() {
     if (!isPrivate()) throw new Error("비공개 범위를 선택하세요.")
     const oldKey = draftKey(privateId ? "private:" + privateId : currentPath)
+    if (pendingReview) {
+      say("기존 발행 요청의 상태를 먼저 확인하세요.", true)
+      return
+    }
     if (
       production &&
-      !confirm("블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?")
+      !confirm(
+        currentPath
+          ? "초안을 보관하고 운영 블로그에서 이 글의 공개를 취소할까요? GitHub 원문과 이력은 남습니다."
+          : "블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?",
+      )
     )
       return
     privateId ??= crypto.randomUUID()
@@ -361,6 +376,37 @@ export function startEditor(api, { demo = false } = {}) {
         data: { ...payload(), privateId, privateRevision, acknowledgePublicGitHub: true },
       })
       privateRevision = result.revision
+      if (currentPath) {
+        persistDraft(true)
+        let withdrawal
+        try {
+          withdrawal = await api("private-unpublish", {
+            data: { privateId, privateRevision, confirmUnpublish: true },
+          })
+        } catch (error) {
+          say("초안 저장 완료. 공개 취소에 실패했습니다. " + error.message, true)
+          await refreshPrivate()
+          return
+        }
+        lastPublication = withdrawal
+        pendingReview = withdrawal.review ? withdrawal : null
+        if (!pendingReview) revision = withdrawal.revision
+        dirty = false
+        pendingDraft = false
+        clearTimeout(draftTimer)
+        persistDraft(true)
+        try {
+          sessionStorage.setItem(publicationKey, JSON.stringify(lastPublication))
+        } catch {
+          // The draft and review remain in GitHub.
+        }
+        mergedReceipt = null
+        field("open-published-edit").hidden = true
+        say("초안을 저장했습니다. 공개 취소의 검사와 배포 상태를 확인하세요.")
+        await refreshPrivate()
+        void checkPublication(0, true)
+        return
+      }
     } else await savePrivate(privateRecord(payload(), images, privateId))
     dirty = false
     pendingDraft = false
@@ -909,7 +955,11 @@ export function startEditor(api, { demo = false } = {}) {
     if (!next) return
     migrateDraft(next)
     if (info.deployedSha && info.reviewHeadSha === item.sha) {
-      say("기존 URL을 유지한 글 수정 상태로 전환했습니다.")
+      say(
+        item.intent === "unpublish"
+          ? "공개 취소가 병합됐습니다. 실제 배포 상태를 확인하세요."
+          : "기존 URL을 유지한 글 수정 상태로 전환했습니다.",
+      )
       void refreshNotes()
     } else if (info.deployedSha) {
       say("다른 버전이 병합됐습니다. 작성 내용을 보존했습니다. 최신 글과 비교하세요.", true)
@@ -926,7 +976,7 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       const info = await api("status", { query: item })
       if (item !== lastPublication) return
-      mergedReceipt = info.deployedSha ? item : null
+      mergedReceipt = info.deployedSha && item.intent !== "unpublish" ? item : null
       field("open-published-edit").hidden = !mergedReceipt
       if (!working || settle) settlePublication(item, info)
       field("publish-sha").textContent = info.deployedSha
@@ -934,12 +984,21 @@ export function startEditor(api, { demo = false } = {}) {
         : "GitHub 커밋 " + item.sha
       const failure =
         Object.hasOwn(failureHelp, info.failureStage) && failureHelp[info.failureStage]
+      const withdrawalStage = {
+        queued: "공개 취소가 병합됐습니다. 배포를 기다리고 있습니다.",
+        autoMergePending: "공개 취소 검사 중입니다. 통과하면 자동으로 배포합니다.",
+        review: "공개 취소 검토 요청을 확인하세요. 아직 공개 상태일 수 있습니다.",
+        deploying: "공개 취소 배포 및 기존 URL 차단을 확인하고 있습니다.",
+        reviewCheckFailed: "공개 취소 검사에 실패했습니다. 기존 글은 계속 공개될 수 있습니다.",
+        deploymentFailed: "공개 취소 배포에 실패했습니다. 기존 글은 계속 공개될 수 있습니다.",
+      }
       const autoMergeHelp = {
         disabled: "GitHub에 글을 보존했습니다. 저장소의 Allow auto-merge 설정을 활성화해야 합니다.",
         policy: "글을 보존했습니다. 운영 보호 규칙을 확인해야 자동 병합할 수 있습니다.",
       }
       field("publish-status").textContent =
         ((failure && "GitHub에 저장했습니다. " + failure) ||
+          (item.intent === "unpublish" && withdrawalStage[info.state]) ||
           (info.state === "review" && autoMergeHelp[item.autoMerge]) ||
           (production && productionStage[info.state]) ||
           stage[info.state] ||
@@ -1310,8 +1369,7 @@ export function startEditor(api, { demo = false } = {}) {
     markChanged()
   })
   field("draft").addEventListener("click", () => {
-    if (isPrivate()) void run(persistPrivate)
-    else if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
+    if (!dirty) field("draft-status").textContent = "임시 저장할 변경이 없습니다."
     else persistDraft()
   })
   field("export-draft").addEventListener("click", () => {
