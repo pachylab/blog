@@ -7,7 +7,7 @@ import { readArchiveDates } from "../content/archive-dates.mjs"
 import { collectContent } from "../content/collect.mjs"
 import { readCheckoutTemplates } from "../content/templates.mjs"
 import { renderAdminPage } from "./admin-page.mjs"
-import { deploymentTarget, pagesOrigin, productionTarget } from "./targets.mjs"
+import { deploymentTarget, productionTarget } from "./targets.mjs"
 
 const pages = process.argv[2] === "--pages"
 const production = process.env.VERCEL_ENV === "production"
@@ -42,7 +42,7 @@ if ((pages || process.env.VERCEL_ENV) && !/^[a-f0-9]{40}$/.test(revision)) {
 }
 
 const output = pages ? "public" : "public/blog"
-const host = new URL(pages ? pagesOrigin : target.blogOrigin).host
+const host = new URL(target.blogOrigin).host
 const encodedDates = production
   ? process.env.PACHYLAB_PRODUCTION_GIT_DATES
   : process.env.PACHYLAB_PREVIEW_GIT_DATES

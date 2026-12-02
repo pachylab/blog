@@ -293,7 +293,12 @@ async function noIncomingLinks(store, state, path, route, aliases) {
     posix.basename(path),
     ...knownRoutes.map((value) => value.replace(/^\/blog\//, "")),
   ].map(linkKey)
-  const origins = [previewTarget.blogOrigin, productionTarget.blogOrigin, pagesOrigin]
+  const origins = [
+    previewTarget.blogOrigin,
+    productionTarget.blogOrigin,
+    productionTarget.adminOrigin,
+    pagesOrigin,
+  ]
   const ownedSlug = posix.basename(path, ".md")
   const ownedPhysical = linkKey(posix.join(posix.dirname(path), "media", ownedSlug)) + "/"
   const originalRoute = publicNoteUrl(state.registry, path)

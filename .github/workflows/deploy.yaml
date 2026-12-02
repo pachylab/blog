@@ -43,6 +43,12 @@ jobs:
       - name: Build Quartz for Pages
         run: npm run web:pages
 
+      - name: Verify current public HTTPS addresses before canonical cutover
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/canonical-blog-domain'
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: node tools/web/verification/public-domain.mjs preflight "$BASE_REVISION"
+
       - name: Upload GitHub Pages artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/v4'
         uses: actions/upload-pages-artifact@v4
@@ -111,3 +117,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: node tools/web/vercel-ci/production.mjs
+
+  verify-public-addresses:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v4'
+    needs: [deploy, deploy-production]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Verify all three public addresses and canonical metadata
+        run: node tools/web/verification/public-domain.mjs release "$GITHUB_SHA"

@@ -1,5 +1,12 @@
 # 작업 원장
 
+## U09 운영 통합 성공 및 U10 대표 도메인 후보
+
+- 운영 `v4`에 PR #5를 병합했고 최초 Vercel 검증 실패 후 이전 alias로 실제 복구했다. PR #6의 재시도 개선 후 [운영 실행](https://github.com/pachylab/blog/actions/runs/46815673764)이 성공했다. Pages와 Vercel은 `8eba004a18909c4ac9bb8be2a6ff24ad30734cc4`를 배포했다.
+- U10: `blog.pachylab.com`의 Vercel 소유권 인증, Production alias 및 외부 DNS CNAME 일치를 확인했다. 공개 HTTPS 직접 검사는 작업 환경에서 불가했다.
+- 이 후보는 공개 주소와 관리자 주소를 분리한다. PR에서 기존 배포의 세 주소를 HTTPS로 검증하고, 운영 배포 후 새 canonical, sitemap, RSS, SHA 및 관리자 호스트 경계를 검사한다. 기존 Pages와 Vercel 관리자 OAuth 주소는 보존한다.
+- 후보 검사 및 운영 반영은 아직 미검증이다. 실제 로그인·글 발행·수정·로그아웃과 기존 Pages 리다이렉트는 후속 단계다.
+
 ## 블로그 통합 U04~U05
 
 통합 브랜치 `codex/unify-blog-production`의 시작 SHA는 `763c638cb646ee04dbc48ff18f4eee275896ecd2`다. v4 기준 `bdf773754fddb49d50314f6646255fdc16b5899b`는 이 후보의 조상(45개 커밋 차이)이며 기존 콘텐츠 파일의 수정·삭제는 없다.
