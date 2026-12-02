@@ -10,7 +10,7 @@ const receipt = {
   review: 11,
   reviewRef: "codex/publish/auto/" + "c".repeat(64),
 }
-const merged = { state: "deploying", deployedSha: "d".repeat(40) }
+const merged = { state: "deploying", deployedSha: "d".repeat(40), reviewHeadSha: receipt.sha }
 const draft = {
   path: null,
   slug: "test-2",
@@ -40,6 +40,16 @@ test("pending and unrelated reviews never rebind the editor", () => {
   assert.equal(reconcileReview(draft, receipt, { ...receipt, review: 12 }, merged), null)
   assert.equal(reconcileReview(draft, null, receipt, merged), null)
   assert.equal(reconcileReview(draft, { ...receipt, revision: undefined }, receipt, merged), null)
+})
+
+test("a changed review head never advances the saved revision", () => {
+  const old = { ...draft, path: receipt.path, revision: "f".repeat(40) }
+  const status = { ...merged, reviewHeadSha: "9".repeat(40) }
+  assert.deepEqual(reconcileReview(old, receipt, receipt, status), {
+    ...old,
+    pendingReview: null,
+  })
+  assert.equal(reconcileReview(old, receipt, receipt, { ...merged, reviewHeadSha: null }), null)
 })
 
 test("closed review keeps the original path, draft identity and edits for a retry", () => {

@@ -204,6 +204,7 @@ export async function publication(api, input, target, request = fetch, resolveRo
     if (review.state) return review
     sha = review.sha
     result.review = review.review
+    result.reviewHeadSha = review.headSha
     result.deployedSha = sha
   }
   const query = new URLSearchParams({

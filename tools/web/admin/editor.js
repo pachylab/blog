@@ -908,8 +908,11 @@ export function startEditor(api, { demo = false } = {}) {
     )
     if (!next) return
     migrateDraft(next)
-    if (info.deployedSha) {
+    if (info.deployedSha && info.reviewHeadSha === item.sha) {
       say("기존 URL을 유지한 글 수정 상태로 전환했습니다.")
+      void refreshNotes()
+    } else if (info.deployedSha) {
+      say("다른 버전이 병합됐습니다. 작성 내용을 보존했습니다. 최신 글과 비교하세요.", true)
       void refreshNotes()
     } else say("발행 요청이 닫혔습니다. 작성 내용을 보존했습니다.", true)
   }

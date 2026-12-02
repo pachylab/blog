@@ -288,7 +288,9 @@ test("Production status uses the merged SHA and requires the actual article to b
   }
   assert.equal((await publication(api, input, productionTarget, get)).state, "review")
   record = pull(reviewRef, newer, { state: "closed", merged: true, merge_commit_sha: merged })
-  assert.equal((await publication(api, input, productionTarget, get)).state, "deploying")
+  const pendingDeployment = await publication(api, input, productionTarget, get)
+  assert.equal(pendingDeployment.state, "deploying")
+  assert.equal(pendingDeployment.reviewHeadSha, newer)
   served = merged
   assert.equal((await publication(api, input, productionTarget, get)).url, page)
   found = false
