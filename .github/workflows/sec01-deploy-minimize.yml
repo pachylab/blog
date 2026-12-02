@@ -1,4 +1,4 @@
-name: SEC01-H deployment dependency isolation candidate
+name: SEC01 API-only deployment regression
 
 on:
   push:
@@ -6,16 +6,19 @@ on:
       - codex/unify-blog-production
     paths:
       - ".github/workflows/sec01-deploy-minimize.yml"
-      - "tools/web/vercel-ci/package.json"
-      - "tools/web/vercel-ci/package-lock.json"
+      - ".github/workflows/mvp-verify.yml"
+      - ".github/workflows/deploy.yaml"
+      - "tools/web/vercel-ci/**"
+      - "tests/web-preview-deploy.test.mjs"
+      - "vercel.json"
 
 permissions:
   contents: read
 
 jobs:
-  isolate:
+  api-only:
     runs-on: ubuntu-22.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,109 +26,50 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.16.0
-      - name: Generate and compare isolated dependency candidate
+      - name: Verify and audit API-only dependency graph
         working-directory: tools/web/vercel-ci
         run: |
           node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs"
-          import { spawnSync } from "node:child_process"
-
-          const read = path => JSON.parse(readFileSync(path, "utf8"))
-          const write = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n")
-          const manifest = read("package.json")
-          const before = read("package-lock.json")
-          const valid = lock => Object.values(lock.packages).every(entry =>
-            !entry.resolved || /^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved))
-          if (!valid(before)) throw new Error("Non-public dependency registry")
-          if (manifest.dependencies.vercel === "68.0.0" && !manifest.devDependencies) {
-            delete manifest.dependencies.vercel
-            manifest.devDependencies = { vercel: "68.0.0" }
-          } else if (manifest.dependencies.vercel || manifest.devDependencies?.vercel !== "68.0.0") {
-            throw new Error("Unexpected CLI classification")
-          }
-          write("package.json", manifest)
-          const run = spawnSync("npm", [
-            "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund",
-            "--registry=https://registry.npmjs.org",
-          ], { encoding: "utf8", timeout: 240000, maxBuffer: 8 * 1024 * 1024 })
-          if (run.status !== 0) throw new Error("Candidate lock generation failed")
-          const after = read("package-lock.json")
-          if (!valid(after)) throw new Error("Non-public registry in candidate")
-          const sort = object => Object.fromEntries(Object.entries(object).sort(([a], [b]) => a.localeCompare(b)))
-          const flags = ["dev", "devOptional"]
-          const strip = entry => sort(Object.fromEntries(Object.entries(entry).filter(([k]) => !flags.includes(k))))
-          if (JSON.stringify(Object.keys(before.packages).sort()) !== JSON.stringify(Object.keys(after.packages).sort()))
-            throw new Error("Unexpected package topology change")
-          const changed = []
-          for (const [path, entry] of Object.entries(after.packages)) {
-            if (path === "") continue
-            const old = before.packages[path]
-            if (JSON.stringify(strip(old)) !== JSON.stringify(strip(entry)))
-              throw new Error("Unexpected package content change: " + path)
-            if (JSON.stringify(old) !== JSON.stringify(entry)) {
-              changed.push({
-                path,
-                flags: Object.fromEntries(flags.filter(k => Object.hasOwn(entry, k)).map(k => [k, entry[k]])),
-                keys: Object.keys(entry),
-              })
-            }
-          }
-          if (!after.packages["node_modules/vercel"].dev) throw new Error("CLI not isolated")
-          if (after.packages["node_modules/@vercel/client"].dev || after.packages["node_modules/@vercel/routing-utils"].dev)
-            throw new Error("Production API dependencies incorrectly removed")
-          const expectedRoot = { name: manifest.name, dependencies: manifest.dependencies, devDependencies: manifest.devDependencies }
-          if (JSON.stringify(sort(after.packages[""])) !== JSON.stringify(sort(expectedRoot)))
-            throw new Error("Unexpected root metadata")
-          console.log("SEC01H_LOCK " + JSON.stringify({ root: after.packages[""], changed }))
-          for (const omit of [false, true]) {
-            const audit = spawnSync("npm", [
-              "audit", "--package-lock-only", "--ignore-scripts", "--json",
-              "--registry=https://registry.npmjs.org", "--audit-level=low", ...(omit ? ["--omit=dev"] : []),
-            ], { encoding: "utf8", timeout: 120000, maxBuffer: 16 * 1024 * 1024 })
-            const data = JSON.parse(audit.stdout)
-            if (![0, 1].includes(audit.status) || data.error || !data.metadata?.vulnerabilities)
-              throw new Error("Candidate audit failed")
-            console.log("SEC01H_AUDIT " + JSON.stringify({
-              omitDev: omit, counts: data.metadata.vulnerabilities,
-              remaining: Object.values(data.vulnerabilities).map(v => ({ name: v.name, severity: v.severity })),
-            }))
+          import assert from "node:assert/strict"
+          import { readFileSync } from "node:fs"
+          const manifest = JSON.parse(readFileSync("package.json", "utf8"))
+          const lock = JSON.parse(readFileSync("package-lock.json", "utf8"))
+          assert.deepEqual(Object.keys(manifest.dependencies).sort(), ["@vercel/client", "@vercel/routing-utils"])
+          assert.ok(!manifest.devDependencies)
+          for (const [path, entry] of Object.entries(lock.packages)) {
+            assert.ok(!entry.dev && !entry.devOptional)
+            assert.ok(!/(^|\/)node_modules\/(vercel|tar)$/.test(path))
+            assert.ok(!entry.resolved || /^https:\/\/registry\.npmjs\.org\/[^?#\s]+$/.test(entry.resolved))
           }
           JS
-      - name: Install full Preview dependency set
-        working-directory: tools/web/vercel-ci
-        run: |
-          npm ci --include=dev --ignore-scripts --no-audit --no-fund
-          test -f node_modules/vercel/package.json
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs"
-          import { getTransformedRoutes } from "@vercel/routing-utils"
-          const config = JSON.parse(readFileSync("../../../vercel.json", "utf8"))
-          const { routes, error } = getTransformedRoutes(config)
-          if (error || !routes?.length) throw new Error("Preview routes failed")
-          writeFileSync(process.env.RUNNER_TEMP + "/sec01h-preview-routes.json", JSON.stringify(routes))
-          JS
-      - name: Install minimal Production dependency set and verify parity
-        working-directory: tools/web/vercel-ci
-        run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           test ! -e node_modules/vercel
           test ! -e node_modules/.bin/vercel
+          npm audit --package-lock-only --ignore-scripts --audit-level=high --registry=https://registry.npmjs.org
           node --input-type=module <<'JS'
-          import { readFileSync, existsSync } from "node:fs"
+          import assert from "node:assert/strict"
+          import { createRequire } from "node:module"
+          import { existsSync, readFileSync } from "node:fs"
           import { createDeployment } from "@vercel/client"
           import { getTransformedRoutes } from "@vercel/routing-utils"
-          if (typeof createDeployment !== "function") throw new Error("API unavailable")
+          const require = createRequire(import.meta.url)
+          const client = createRequire(require.resolve("@vercel/client"))
+          const routing = createRequire(require.resolve("@vercel/routing-utils"))
+          assert.equal(typeof createDeployment, "function")
+          assert.equal(client("minimatch/package.json").version, "5.1.8")
+          assert.equal(client("tar-fs/package.json").version, "1.16.6")
+          assert.equal(routing("path-to-regexp/package.json").version, "6.3.0")
           const config = JSON.parse(readFileSync("../../../vercel.json", "utf8"))
           const { routes, error } = getTransformedRoutes(config)
-          if (error || JSON.stringify(routes) !== readFileSync(process.env.RUNNER_TEMP + "/sec01h-preview-routes.json", "utf8"))
-            throw new Error("Production routing differs from Preview")
+          assert.ok(!error && routes?.length)
           const lock = JSON.parse(readFileSync("package-lock.json", "utf8"))
-          const installed = Object.keys(lock.packages).filter(path => path && existsSync(path + "/package.json"))
-          const tar = installed.filter(path => path === "node_modules/tar" || path.endsWith("/node_modules/tar"))
-          if (tar.length) throw new Error("Critical tar dependency still installed")
-          console.log("SEC01H_INSTALLED " + JSON.stringify({ packages: installed.length, cli: false, tar: tar.length, routes: routes.length }))
+          const installed = Object.keys(lock.packages).filter(p => p && existsSync(p + "/package.json"))
+          assert.ok(!installed.some(p => /(^|\/)node_modules\/(vercel|tar)$/.test(p)))
+          console.log("SEC01_API_ONLY " + JSON.stringify({ packages: installed.length, routes: routes.length }))
           JS
-      - name: Ensure candidate changes are confined to manifest and lockfile
+      - name: Verify deployment behavior with mock providers only
         run: |
-          git diff --name-only
-          git diff --exit-code -- . ':(exclude)tools/web/vercel-ci/package.json' ':(exclude)tools/web/vercel-ci/package-lock.json'
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --import tsx --test tests/web-preview-deploy.test.mjs tests/production-deploy.test.mjs
+      - name: Confirm dependency verification did not modify the checkout
+        run: git diff --exit-code

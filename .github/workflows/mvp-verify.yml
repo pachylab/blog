@@ -78,7 +78,7 @@ jobs:
         with:
           node-version: 22.16.0
       - name: Install Vercel deployment dependencies
-        run: npm ci --prefix tools/web/vercel-ci --include=dev --ignore-scripts --no-audit --no-fund
+        run: npm ci --prefix tools/web/vercel-ci --omit=dev --ignore-scripts --no-audit --no-fund
       - name: Deploy verified revision to Vercel Preview
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
