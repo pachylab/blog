@@ -126,3 +126,56 @@ test("smoke checks require the deployed revision and enabled unauthenticated pro
   revision = "b".repeat(40)
   assert.ok(!(await verifyProduction(host, sha, true, request, pause)))
 })
+
+test("production retries renew the abort signal and emit only bounded diagnostic facts", async () => {
+  const signals = new Set()
+  const reports = []
+  let attempt = 0
+  const request = async (url, options) => {
+    signals.add(options.signal)
+    if (url.includes("build-version.json")) {
+      return Response.json({ revision: attempt === 0 ? "wrong" : sha })
+    }
+    if (url.includes("action=session")) {
+      return Response.json({
+        enabled: true,
+        authorized: false,
+        mode: "production",
+        internal: "do-not-log",
+      })
+    }
+    return new Response("Pachylab Blog", { headers: { "Content-Type": "text/html" } })
+  }
+  const pause = async () => {
+    attempt++
+  }
+  assert.ok(await verifyProduction(host, sha, true, request, pause, (value) => reports.push(value)))
+  assert.equal(signals.size, 2)
+  assert.equal(reports.length, 1)
+  assert.equal(reports[0].checks.revision, false)
+  assert.equal(reports[0].checks.session, true)
+  assert.equal(reports[0].status.marker, 200)
+  assert.ok(!JSON.stringify(reports).includes("do-not-log"))
+})
+
+test("a rejected probe does not conceal the status of the other production checks", async () => {
+  const reports = []
+  const request = async (url) => {
+    if (url.includes("build-version.json")) throw new Error("private network diagnostic")
+    if (url.includes("action=session")) {
+      return Response.json({ enabled: false, authorized: false, mode: "production" })
+    }
+    return new Response("Pachylab Blog", { headers: { "Content-Type": "text/html" } })
+  }
+  const pause = async () => {}
+  const verified = await verifyProduction(host, sha, true, request, pause, (value) =>
+    reports.push(value),
+  )
+  assert.equal(verified, false)
+  assert.equal(reports.length, 2)
+  assert.equal(reports[1].status.marker, null)
+  assert.equal(reports[1].status.session, 200)
+  assert.equal(reports[1].checks.session, false)
+  assert.equal(reports[1].checks.home, true)
+  assert.ok(!JSON.stringify(reports).includes("private network diagnostic"))
+})
