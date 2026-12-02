@@ -55,12 +55,12 @@ export function createGitContentStore(api, target) {
     }
   }
 
-  async function commit({ head, tree }, files, message) {
+  async function commit({ head, tree }, files, message, { automatic = false } = {}) {
     const newTree = safeSha(
       (await api(gitRoot + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
     )
     const change = { message, tree: newTree, parents: [head] }
-    if (target.mode === "production") return requestReview(api, target, change)
+    if (target.mode === "production") return requestReview(api, target, change, { automatic })
 
     const sha = safeSha((await api(gitRoot + "/git/commits", "POST", change)).sha)
     try {

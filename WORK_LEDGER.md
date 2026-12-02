@@ -1,5 +1,11 @@
 # 작업 원장
 
+## U11 첫 실계정 발행 및 CMS 자동 발행 후보
+
+- PR #8에서 실제 운영 관리자가 Markdown `content/physical-ai/test2.md`와 PNG를 생성했다. 보호된 v4에 `61ddd3ec9754dd04307a7421ebecb13cd04c92ad`로 병합했으며 [운영 배포](https://github.com/pachylab/blog/actions/runs/46827660521)가 성공했다.
+- CMS 자동 발행 후보는 보호 규칙과 정확한 변경 범위를 확인한 글 PR만 GitHub native auto-merge에 등록한다. 저장소의 자동 병합 설정은 조회 시 비활성 상태였다. 수동 검토, 기존 주소, 인증과 롤백은 보존한다.
+- 새 후보의 CI와 실제 관리자 자동 발행 및 수정·로그아웃은 아직 미검증이다. [발행 절차](docs/operations/PUBLISHING.md#운영-자동-발행)를 따른다.
+
 ## U09 운영 통합 성공 및 U10 대표 도메인 후보
 
 - 운영 `v4`에 PR #5를 병합했고 최초 Vercel 검증 실패 후 이전 alias로 실제 복구했다. PR #6의 재시도 개선 후 [운영 실행](https://github.com/pachylab/blog/actions/runs/46815673764)이 성공했다. Pages와 Vercel은 `8eba004a18909c4ac9bb8be2a6ff24ad30734cc4`를 배포했다.

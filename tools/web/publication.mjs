@@ -174,6 +174,33 @@ export async function publication(api, input, target, request = fetch, resolveRo
   const result = {}
   if (target.mode === "production" && input.review) {
     const review = await reviewStatus(api, target, input.review, input.reviewRef)
+    if (review.state === "autoMergePending") {
+      const query = new URLSearchParams({
+        branch: input.reviewRef,
+        head_sha: review.sha,
+        event: "pull_request",
+        per_page: "10",
+      })
+      const { workflow_runs: runs } = await api(
+        gitRoot + "/actions/workflows/" + target.workflow + "/runs?" + query,
+      )
+      const run = runs?.find(
+        (candidate) =>
+          candidate.head_sha === review.sha && candidate.head_branch === input.reviewRef,
+      )
+      const actions =
+        Number.isSafeInteger(run?.id) && run.id > 0
+          ? "https://github.com/" + repository + "/actions/runs/" + run.id
+          : undefined
+      return {
+        state:
+          run?.status === "completed" && run.conclusion !== "success"
+            ? "reviewCheckFailed"
+            : "autoMergePending",
+        review: review.review,
+        actions,
+      }
+    }
     if (review.state) return review
     sha = review.sha
     result.review = review.review

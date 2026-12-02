@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto"
+import { autoReviewPattern, autoReviewPrefix, reviewKey } from "./auto-publish-scope.mjs"
 import { CmsError, safeSha } from "./cms-error.mjs"
 import { gitRoot, repository, repositoryId } from "./targets.mjs"
 
 const reviewPrefix = "codex/publish/"
-const reviewPattern = /^codex\/publish\/[a-f0-9]{64}$/
+const reviewPattern = /^codex\/publish\/(?:auto\/)?[a-f0-9]{64}$/
 const reviewUrl = (number) => "https://github.com/" + repository + "/pull/" + number
 
 function matchesReview(pull, target, reviewRef) {
@@ -51,9 +51,8 @@ function reviewRecord(pull, target, reviewRef) {
   }
 }
 
-export async function requestReview(api, target, change) {
-  const key = createHash("sha256").update(JSON.stringify(change)).digest("hex")
-  const ref = reviewPrefix + key
+export async function requestReview(api, target, change, { automatic = false } = {}) {
+  const ref = (automatic ? autoReviewPrefix : reviewPrefix) + reviewKey(change)
   const pending = await existingReview(api, target, ref)
   if (pending) return reviewRecord(pending, target, ref)
 
@@ -102,5 +101,10 @@ export async function reviewStatus(api, target, number, ref) {
   }
   const review = reviewUrl(pull.number)
   if (pull.merged === true) return { review, sha: safeSha(pull.merge_commit_sha) }
-  return { review, state: pull.state === "open" ? "review" : "reviewClosed" }
+  if (pull.state !== "open") return { review, state: "reviewClosed" }
+  if (autoReviewPattern.test(ref)) {
+    if (pull.mergeable_state === "behind") return { review, state: "reviewBehind" }
+    if (pull.auto_merge) return { review, state: "autoMergePending", sha: safeSha(pull.head.sha) }
+  }
+  return { review, state: "review" }
 }

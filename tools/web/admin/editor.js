@@ -41,7 +41,10 @@ const stage = {
     "GitHub에 저장했습니다. 자동 배포에 필요한 Actions Vercel 토큰 설정을 기다리고 있습니다.",
   manualPublished:
     "이 커밋의 미리보기 공개를 확인했습니다. Actions 자동 배포는 완료되지 않았습니다.",
-  review: "운영 발행 검토 요청을 열었습니다. GitHub의 검사 결과를 확인하고 검토 후 병합하세요.",
+  review: "글을 GitHub에 저장했습니다. 자동 병합이 예약되지 않아 검토 요청을 확인해야 합니다.",
+  autoMergePending: "자동 검증 중입니다. 검사를 통과하면 자동 병합 및 배포됩니다.",
+  reviewCheckFailed: "발행 전 검사에 실패했습니다. 글은 GitHub에 보존되며 병합되지 않았습니다.",
+  reviewBehind: "운영 브랜치에 새 변경이 있습니다. 기존 요청과 최신 글을 확인하세요.",
   reviewClosed: "운영 발행 검토가 병합 없이 닫혔습니다. GitHub에서 요청을 다시 열 수 있습니다.",
   verificationFailed: "원격 브라우저 검사에 실패했습니다. Actions와 배포 기록을 확인하세요.",
   superseded: "브랜치에 더 최신 커밋이 있습니다. 현재 사이트의 발행 버전을 확인하세요.",
@@ -69,10 +72,10 @@ const failureHelp = {
   unknown: "Actions 실행에 실패했습니다. 실행 기록에서 실패한 단계를 확인하세요.",
 }
 const productionStage = {
-  queued: "운영 커밋이 병합됐습니다. Pages 검사를 기다리고 있습니다.",
-  deploying: "GitHub Pages에서 이 운영 커밋을 확인하고 있습니다.",
+  queued: "운영 커밋이 병합됐습니다. 자동 배포를 기다리고 있습니다.",
+  deploying: "Vercel에서 이 운영 커밋을 배포하고 있습니다.",
   deploymentFailed:
-    "운영 Pages 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
+    "운영 배포에 실패했습니다. Actions에서 실패한 작업을 다시 실행할 수 있습니다.",
   published: "운영 블로그에 발행했습니다.",
 }
 const finalStages = new Set([
@@ -84,6 +87,8 @@ const finalStages = new Set([
   "unconfirmed",
   "deploymentFailed",
   "reviewClosed",
+  "reviewCheckFailed",
+  "reviewBehind",
   "verificationFailed",
   "superseded",
 ])
@@ -722,6 +727,10 @@ export function startEditor(api, { demo = false } = {}) {
         Object.hasOwn(failureHelp, info.failureStage) && failureHelp[info.failureStage]
       field("publish-status").textContent =
         ((failure && "GitHub에 저장했습니다. " + failure) ||
+          (info.state === "review" && item.autoMerge === "disabled" &&
+            "GitHub에 글을 보존했습니다. 저장소의 Allow auto-merge 설정을 활성화해야 합니다.") ||
+          (info.state === "review" && item.autoMerge === "policy" &&
+            "글을 보존했습니다. 운영 보호 규칙을 확인해야 자동 병합할 수 있습니다.") ||
           (production && productionStage[info.state]) ||
           stage[info.state] ||
           "발행 상태를 확인하는 중입니다.") +
@@ -757,7 +766,7 @@ export function startEditor(api, { demo = false } = {}) {
   async function submit() {
     if (
       production &&
-      !confirm("이 글과 첨부는 공개 GitHub의 검토 요청에 올라갑니다. 운영 발행 검토를 요청할까요?")
+      !confirm("이 글과 첨부를 공개 GitHub에 저장합니다. 검사를 통과하면 자동으로 발행할까요?")
     )
       return
     persistDraft()
@@ -780,8 +789,13 @@ export function startEditor(api, { demo = false } = {}) {
     if (result.review) {
       lastPublication.review = result.review
       lastPublication.reviewRef = result.reviewRef
+      lastPublication.autoMerge = result.autoMerge
       dirty = false
-      say("운영 발행 검토를 요청했습니다.")
+      say(
+        ["scheduled", "merged"].includes(result.autoMerge)
+          ? "자동 발행을 요청했습니다."
+          : "글을 저장했습니다. 발행 상태에서 검토 요청을 확인하세요.",
+      )
     } else {
       populate({
         ...data,

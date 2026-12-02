@@ -1,5 +1,7 @@
 # 배포 및 운영 출시 가이드
 
+운영 자동 발행 후보는 [발행 절차](PUBLISHING.md#운영-자동-발행)를 따른다. 기존 보호 규칙과 배포 토큰을 유지하며, 저장소의 Allow auto-merge 활성화 및 실계정 검증은 별도 출시 게이트다.
+
 ## U10 공식 주소 전환 후보
 
 - 공식 공개 주소는 `https://blog.pachylab.com/blog/`이며, 관리자 OAuth는 기존 `https://pachylab-blog-preview.vercel.app/api/admin`을 유지한다. 두 호스트의 역할을 분리하며 공개 호스트에서 관리자 세션 접근을 허용하지 않는다.

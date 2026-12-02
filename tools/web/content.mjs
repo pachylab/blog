@@ -6,6 +6,8 @@ import { CmsError, ContentValidationError, safeSha } from "./cms-error.mjs"
 import { assertTreeParents, createGitContentStore, isRegularFile } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
 import { previewTarget } from "./targets.mjs"
+import { scheduleAutomaticPublication } from "./auto-publish.mjs"
+import { publicationFiles } from "./auto-publish-scope.mjs"
 import { editableMetadata, legacyDocumentId, MetadataIssue } from "../content/metadata.mjs"
 import { readContentMarkdown, serializeContentMarkdown } from "../content/frontmatter.mjs"
 import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
@@ -528,7 +530,23 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
   if (revision !== expectedRevision)
     files.push({ path, mode: "100644", type: "blob", sha: revision })
   if (files.length === 0) return { sha: head, revision, path, route, unchanged: true }
-  const saved = await store.commit(snapshot, files, "Publish " + path.slice("content/".length))
-  const record = { revision, path, route, unchanged: false }
-  return { ...record, ...saved }
+  const automatic =
+    target.mode === "production" &&
+    publicationFiles(
+      path,
+      files.map((file) => ({
+        ...file,
+        status: entries.has(file.path) ? "modified" : "added",
+      })),
+    )
+  const saved = await store.commit(snapshot, files, "Publish " + path.slice("content/".length), {
+    automatic,
+  })
+  const record = { revision, path, route, unchanged: false, ...saved }
+  if (target.mode === "production" && saved.review) {
+    record.autoMerge = automatic
+      ? await scheduleAutomaticPublication(api, target, record, files, head)
+      : "manual"
+  }
+  return record
 }

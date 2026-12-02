@@ -249,8 +249,8 @@ export function renderAdminPage({
                 <button type="button" id="resolve-conflict" hidden>병합한 뒤 최신 버전으로 저장 기준 변경</button>
               </div>
               <div class="actions publish-actions">
-                <button type="submit" id="commit" ${demo ? "disabled" : ""}>${production ? "운영 발행 검토 요청" : "GitHub 저장 및 발행 요청"}</button>
-                ${demo ? "" : `<span class="muted">${production ? "글과 이미지를 공개 GitHub 검토 요청에 올립니다. 검사와 병합 후 운영 사이트에 발행됩니다." : "저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다."}</span>`}
+                <button type="submit" id="commit" ${demo ? "disabled" : ""}>${production ? "운영 자동 발행" : "GitHub 저장 및 발행 요청"}</button>
+                ${demo ? "" : `<span class="muted">${production ? "글과 이미지를 공개 GitHub에 저장합니다. 자동 검사에 통과한 글만 병합하고 발행합니다." : "저장하면 공개 개발 브랜치에 커밋하고 미리보기 발행을 요청합니다."}</span>`}
               </div>
             </fieldset>
           </form>
