@@ -13,8 +13,8 @@ const blobHash = (bytes) =>
 
 // Synthetic image fixture, not user content.
 const gif = Buffer.from([
-  71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255,
-  44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0, 59,
+  71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255, 44, 0, 0, 0, 0, 1, 0, 1, 0,
+  0, 2, 2, 68, 1, 0, 59,
 ]).toString("base64")
 
 function fixture() {
