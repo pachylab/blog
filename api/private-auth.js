@@ -48,10 +48,7 @@ export function createPrivateAuth({ env = process.env, request = fetch, now = Da
       }
       if (req.method === "GET" && action === "login") {
         const flow = oauthStart(config, time)
-        return redirect(res, flow.redirect, [
-          cookie(privateSessionCookie, "", 0),
-          flow.cookie,
-        ])
+        return redirect(res, flow.redirect, [cookie(privateSessionCookie, "", 0), flow.cookie])
       }
       if (callback) {
         const login = await oauthCallback(req, url, config, time, request)
