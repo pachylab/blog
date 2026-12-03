@@ -53,8 +53,8 @@ jobs:
         if: failure() && github.event_name == 'pull_request' && github.head_ref == 'codex/private-store'
         run: |
           test -x node_modules/.bin/prettier || exit 0
-          node_modules/.bin/prettier --write tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs
-          git diff -- tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs
+          node_modules/.bin/prettier --write tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs tools/web/auth.mjs api/private-auth.js
+          git diff -- tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs tools/web/auth.mjs api/private-auth.js
       - run: npm test
       - name: Build Quartz for Vercel production
         env:
