@@ -93,15 +93,14 @@ export function hiddenMarkdown(note) {
 
 function blobRevision(raw) {
   const bytes = Buffer.from(raw)
-  return createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex")
+  return createHash("sha1")
+    .update("blob " + bytes.length + "\0")
+    .update(bytes)
+    .digest("hex")
 }
 
 function requireLinkedPath(path) {
-  if (
-    !validNote(path) ||
-    /\/(?:_?index)\.md$/i.test(path) ||
-    path === "content/about.md"
-  ) {
+  if (!validNote(path) || /\/(?:_?index)\.md$/i.test(path) || path === "content/about.md") {
     throw new CmsError(400, "일반 게시글만 비공개로 전환할 수 있습니다.")
   }
 }
@@ -232,7 +231,9 @@ export async function savePrivateNote(api, input, now = Date.now()) {
   const publicStore = createGitContentStore(api, productionTarget)
   const publicState = await readRegistry(publicStore)
   const path = notePath(input, publicState.registry)
-  const linked = input.path ? await linkedNote(publicStore, publicState, path, input.revision) : null
+  const linked = input.path
+    ? await linkedNote(publicStore, publicState, path, input.revision)
+    : null
   const assets = images(input, path)
   const post = path.split("/").at(-1).slice(0, -3)
   const metadata = {}
