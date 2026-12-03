@@ -104,7 +104,10 @@ test("private access rejects invalid identity, metadata and permissions", async 
   ]) {
     const { api, calls } = fixture(overrides)
     await assert.rejects(createPrivateGitStore(api, env, actor), { status: 403 })
-    assert.equal(calls.some(({ path }) => path.includes("/git/")), false)
+    assert.equal(
+      calls.some(({ path }) => path.includes("/git/")),
+      false,
+    )
   }
 })
 
@@ -113,10 +116,16 @@ test("private writes recheck permissions and reads recheck visibility", async ()
   const store = await createPrivateGitStore(api, env, actor)
   repo.permissions.push = false
   await assert.rejects(store.createBlob("fixture", "utf-8"), { status: 403 })
-  assert.equal(calls.some(({ method }) => method === "POST"), false)
+  assert.equal(
+    calls.some(({ method }) => method === "POST"),
+    false,
+  )
   repo.visibility = "public"
   await assert.rejects(store.snapshot(), { status: 403 })
-  assert.equal(calls.some(({ path }) => path.includes("/git/")), false)
+  assert.equal(
+    calls.some(({ path }) => path.includes("/git/")),
+    false,
+  )
 })
 
 test("private provider failure never falls back to the public repository", async () => {
