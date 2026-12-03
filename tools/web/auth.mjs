@@ -248,8 +248,7 @@ async function assertPrivateRepositoryAccess(api, target) {
       installation.permissions?.metadata === "read" &&
       Object.entries(installation.permissions).every(
         ([key, value]) =>
-          (key === "contents" && value === "write") ||
-          (key === "metadata" && value === "read"),
+          (key === "contents" && value === "write") || (key === "metadata" && value === "read"),
       ),
   )
   if (!own) {
@@ -390,9 +389,7 @@ export async function oauthCallback(req, url, config, now, request) {
   if (!config.adminIds.has(String(user.id)))
     throw new OAuthError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.", "account")
   await assertRepositoryAccess(api, config)
-  const parentAge = config.privateTarget
-    ? Math.floor((config.parentUntil - now) / 1000)
-    : Infinity
+  const parentAge = config.privateTarget ? Math.floor((config.parentUntil - now) / 1000) : Infinity
   const age = Math.min(sessionSeconds, result.expires_in, parentAge)
   if (age <= 0) throw new OAuthError(403, "관리자 세션을 다시 확인하세요.", "restart")
   const sessionName = config.privateTarget ? privateSessionCookie : sessionCookie
