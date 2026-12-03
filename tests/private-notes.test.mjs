@@ -38,7 +38,10 @@ const payload = {
 }
 
 const gitBlobSha = (bytes) =>
-  createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex")
+  createHash("sha1")
+    .update("blob " + bytes.length + "\0")
+    .update(bytes)
+    .digest("hex")
 const linkedPath = "content/physical-ai/test.md"
 const original = "---\ntitle: Original\ncontentId: doc-original\n---\n원본\r\n"
 const originalSha = gitBlobSha(Buffer.from(original))
