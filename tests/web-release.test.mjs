@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import { test } from "node:test"
 import { attachment, CmsError, publish } from "../tools/web/content.mjs"
 import { readConfig, oauthStart, oauthCallback, authorizedSession } from "../tools/web/auth.mjs"
-import { publication } from "../tools/web/publication.mjs"
+import { publication, verifyUnpublished } from "../tools/web/publication.mjs"
 import {
   deploymentTarget,
   gitRoot,
@@ -331,4 +331,26 @@ test("CMS rejects incomplete image files and unsafe tag path components before a
     }),
     { status: 400, message: /^콘텐츠 검증에 실패했습니다/ },
   )
+})
+
+test("withdrawal requires the same deployed SHA and missing routes on all public hosts", async () => {
+  let blockedHost = ""
+  let served = head
+  const routes = ["/blog/physical-ai/review-note", "/blog/previous-note"]
+  const visited = new Set()
+  const request = async (value, options) => {
+    const url = new URL(value)
+    visited.add(url.hostname)
+    if (url.pathname.endsWith("build-version.json")) return Response.json({ revision: served })
+    assert.ok(routes.includes(url.pathname))
+    assert.equal(options.method, "HEAD")
+    return new Response(null, { status: url.hostname === blockedHost ? 200 : 404 })
+  }
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), true)
+  assert.equal(visited.size, 3)
+  blockedHost = "pachylab.github.io"
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), false)
+  blockedHost = ""
+  served = newer
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), false)
 })

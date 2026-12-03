@@ -5,11 +5,16 @@ import { CmsError } from "../tools/web/cms-error.mjs"
 import {
   deletePrivateNote,
   draftBranch,
+  hiddenMarkdown,
+  hiddenNoteRoutes,
   listPrivateNotes,
   openPrivateNote,
   savePrivateNote,
+  unpublishPrivateNote,
 } from "../tools/web/private-notes.mjs"
-import { gitRoot } from "../tools/web/targets.mjs"
+import { publish } from "../tools/web/content.mjs"
+import { readContentMarkdown } from "../tools/content/frontmatter.mjs"
+import { gitRoot, productionTarget, repositoryId } from "../tools/web/targets.mjs"
 import { fixtureRegistryBlob } from "./helpers/content-registry.mjs"
 
 const id = "d7eabfe0-57c0-4b2c-bf48-3f0b2d323b45"
@@ -32,11 +37,48 @@ const payload = {
   images: [png],
 }
 
-function fixture() {
+const gitBlobSha = (bytes) =>
+  createHash("sha1")
+    .update("blob " + bytes.length + "\0")
+    .update(bytes)
+    .digest("hex")
+const linkedPath = "content/physical-ai/test.md"
+const original = "---\ntitle: Original\ncontentId: doc-original\n---\n원본\r\n"
+const originalSha = gitBlobSha(Buffer.from(original))
+const mediaPath = "content/physical-ai/media/test/existing.png"
+const mediaSha = gitBlobSha(Buffer.from(png, "base64"))
+
+function fixture({ linked = false } = {}) {
   const blobs = new Map([[registry.entry.sha, registry.blob.content]])
   const trees = new Map()
   const commits = new Map()
   const writes = []
+  let publicCurrent = publicHead
+  let publicCurrentTree = publicTree
+  let review
+  let reviewRef
+  let proposed
+  const publicEntries = [registry.entry]
+  if (linked) {
+    blobs.set(originalSha, Buffer.from(original).toString("base64"))
+    blobs.set(mediaSha, png)
+    publicEntries.push(
+      {
+        path: linkedPath,
+        mode: "100644",
+        type: "blob",
+        sha: originalSha,
+        size: Buffer.byteLength(original),
+      },
+      {
+        path: mediaPath,
+        mode: "100644",
+        type: "blob",
+        sha: mediaSha,
+        size: Buffer.from(png, "base64").length,
+      },
+    )
+  }
   let current
   let reject = false
   function tree(entries) {
@@ -64,13 +106,38 @@ function fixture() {
   async function api(path, method = "GET", data) {
     if (method !== "GET") writes.push({ path, method })
     if (path === gitRoot + "/git/ref/heads/" + draftBranch) return { object: { sha: current } }
-    if (path === gitRoot + "/git/ref/heads/v4") return { object: { sha: publicHead } }
+    if (path === gitRoot + "/branches/v4") return { protected: true }
+    if (path === gitRoot)
+      return { id: repositoryId, full_name: "pachylab/blog", allow_auto_merge: false }
+    if (path === gitRoot + "/git/ref/heads/v4") return { object: { sha: publicCurrent } }
     if (path === gitRoot + "/git/commits/" + publicHead) return { tree: { sha: publicTree } }
     if (path === gitRoot + "/git/trees/" + publicTree + "?recursive=1") {
-      return { tree: [registry.entry], truncated: false }
+      return { tree: publicEntries, truncated: false }
+    }
+    if (path.startsWith(gitRoot + "/pulls?")) return review ? [review] : []
+    if (path.startsWith(gitRoot + "/git/ref/heads/codex/publish/")) {
+      if (!reviewRef || path !== gitRoot + "/git/ref/heads/" + reviewRef)
+        throw new CmsError(404, "Ref missing")
+      return { object: { sha: proposed } }
+    }
+    if (path === gitRoot + "/git/refs" && method === "POST") {
+      reviewRef = data.ref.slice("refs/heads/".length)
+      return {}
+    }
+    if (path === gitRoot + "/pulls" && method === "POST") {
+      review = {
+        number: 9,
+        state: "open",
+        head: { ref: data.head, sha: proposed, repo: { id: repositoryId } },
+        base: { ref: "v4", repo: { id: repositoryId } },
+      }
+      return review
     }
     if (path.startsWith(gitRoot + "/git/commits/")) {
-      return { tree: { sha: commits.get(path.split("/").at(-1)) } }
+      const commit = commits.get(path.split("/").at(-1))
+      return typeof commit === "string"
+        ? { tree: { sha: commit } }
+        : { tree: { sha: commit.tree }, parents: commit.parents.map((sha) => ({ sha })) }
     }
     if (path.startsWith(gitRoot + "/git/trees/")) {
       return { tree: trees.get(path.split("/").at(-1).split("?")[0]), truncated: false }
@@ -79,19 +146,19 @@ function fixture() {
       return { encoding: "base64", content: blobs.get(path.split("/").at(-1)) }
     }
     if (path === gitRoot + "/git/blobs") {
-      const sha = hash(data.content)
+      const sha = gitBlobSha(Buffer.from(data.content, "base64"))
       blobs.set(sha, data.content)
       return { sha }
     }
     if (path === gitRoot + "/git/trees") {
       const entries = new Map(
-        trees
-          .get(data.base_tree)
+        (data.base_tree === publicTree ? publicEntries : trees.get(data.base_tree))
           .filter((entry) => entry.type === "blob")
           .map((entry) => [entry.path, entry]),
       )
       for (const file of data.tree) {
-        assert.ok(file.path.startsWith(root + "/"))
+        if (data.base_tree === publicCurrentTree) assert.equal(file.path, linkedPath)
+        else assert.ok(file.path.startsWith(root + "/"))
         if (file.sha === null) entries.delete(file.path)
         else
           entries.set(file.path, {
@@ -102,9 +169,14 @@ function fixture() {
       return { sha: tree([...entries.values()]) }
     }
     if (path === gitRoot + "/git/commits") {
-      assert.deepEqual(data.parents, [current])
       const sha = hash(data)
-      commits.set(sha, data.tree)
+      if (data.parents[0] === publicCurrent) {
+        proposed = sha
+        commits.set(sha, data)
+      } else {
+        assert.deepEqual(data.parents, [current])
+        commits.set(sha, data.tree)
+      }
       return { sha }
     }
     if (path === gitRoot + "/git/refs/heads/" + draftBranch) {
@@ -119,6 +191,12 @@ function fixture() {
   return {
     api,
     writes,
+    mergeReview: () => {
+      publicCurrent = proposed
+      publicCurrentTree = commits.get(proposed).tree
+      review = null
+      reviewRef = null
+    },
     reject: () => {
       reject = true
     },
@@ -176,4 +254,57 @@ test("concurrent ref update does not replace the stored draft", async () => {
     { status: 409 },
   )
   assert.equal((await openPrivateNote(f.api, id)).markdown, payload.markdown)
+})
+
+test("archive first, withdraw the exact public version, and restore the same URL", async () => {
+  const f = fixture({ linked: true })
+  const input = { ...payload, path: linkedPath, revision: originalSha, images: [] }
+  const saved = await savePrivateNote(f.api, input, 100)
+  assert.equal((await openPrivateNote(f.api, id)).revision, originalSha)
+  const request = { privateId: id, privateRevision: saved.revision, confirmUnpublish: true }
+  await assert.rejects(unpublishPrivateNote(f.api, { ...request, confirmUnpublish: false }), {
+    status: 400,
+  })
+  await assert.rejects(unpublishPrivateNote(f.api, { ...request, privateRevision: originalSha }), {
+    status: 409,
+  })
+  const result = await unpublishPrivateNote(f.api, request)
+  assert.equal(result.path, linkedPath)
+  assert.equal(result.intent, "unpublish")
+  assert.equal(result.review, 9)
+  assert.equal(result.autoMerge, "disabled")
+  assert.equal(
+    result.revision,
+    gitBlobSha(Buffer.from(hiddenMarkdown(readContentMarkdown(original)))),
+  )
+  f.mergeReview()
+  const draft = await openPrivateNote(f.api, id)
+  assert.equal(draft.revision, result.revision)
+  assert.equal(draft.hidden, true)
+  assert.equal(draft.markdown, payload.markdown)
+  assert.deepEqual(await hiddenNoteRoutes(f.api, linkedPath, result.revision), [
+    "/blog/physical-ai/test",
+  ])
+  assert.equal((await unpublishPrivateNote(f.api, request)).review, undefined)
+  const restored = await publish(
+    f.api,
+    { ...input, visibility: "public", restorePrivate: true, revision: draft.revision },
+    Date.parse("2026-12-03T00:00:00Z"),
+    productionTarget,
+  )
+  assert.equal(restored.path, linkedPath)
+  assert.equal(restored.route, result.route)
+  f.mergeReview()
+  await assert.rejects(hiddenNoteRoutes(f.api, linkedPath, result.revision), { status: 409 })
+})
+
+test("withdrawal cannot change a public note without a matching saved archive", async () => {
+  const f = fixture({ linked: true })
+  const request = { privateId: id, privateRevision: originalSha, confirmUnpublish: true }
+  await assert.rejects(unpublishPrivateNote(f.api, request), { status: 409 })
+  await assert.rejects(
+    savePrivateNote(f.api, { ...payload, path: linkedPath, revision: "9".repeat(40) }),
+    { status: 409 },
+  )
+  assert.deepEqual(f.writes, [])
 })

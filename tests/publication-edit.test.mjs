@@ -57,6 +57,15 @@ test("closed review keeps the original path, draft identity and edits for a retr
   assert.deepEqual(next, { ...draft, pendingReview: null })
 })
 
+test("a merged withdrawal keeps the archived draft identity and advances the hidden revision", () => {
+  const pending = { ...receipt, intent: "unpublish" }
+  const next = reconcileReview(draft, pending, pending, merged)
+  assert.equal(next.privateId, draft.privateId)
+  assert.equal(next.privateRevision, draft.privateRevision)
+  assert.equal(next.revision, receipt.revision)
+  assert.equal(next.path, receipt.path)
+})
+
 test("an edit of an existing note advances only to the submitted revision", () => {
   const old = { ...draft, path: receipt.path, revision: "f".repeat(40) }
   const next = reconcileReview(old, receipt, receipt, { ...merged, state: "superseded" })

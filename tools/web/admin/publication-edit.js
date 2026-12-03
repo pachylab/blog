@@ -26,8 +26,8 @@ export function reconcileReview(draft, pending, receipt, status) {
     slug: pending.path.split("/").at(-1).slice(0, -3),
     revision: pending.revision,
     route: pending.route,
-    privateId: null,
-    privateRevision: null,
+    privateId: pending.intent === "unpublish" ? draft.privateId : null,
+    privateRevision: pending.intent === "unpublish" ? draft.privateRevision : null,
     pendingReview: null,
   }
 }
