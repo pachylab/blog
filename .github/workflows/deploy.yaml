@@ -52,8 +52,9 @@ jobs:
       - name: Formatting diagnostics for the private storage candidate
         if: failure() && github.event_name == 'pull_request' && github.head_ref == 'codex/private-store'
         run: |
-          npx --no-install prettier --write tools/web/private-store.mjs tools/web/git-content-store.mjs tests/private-store.test.mjs
-          git diff -- tools/web/private-store.mjs tools/web/git-content-store.mjs tests/private-store.test.mjs
+          test -x node_modules/.bin/prettier || exit 0
+          node_modules/.bin/prettier --write tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs
+          git diff -- tools/web/private-store.mjs tools/web/git-content-store.mjs tools/web/private-drafts.mjs tests/private-store.test.mjs tests/private-drafts.test.mjs
       - run: npm test
       - name: Build Quartz for Vercel production
         env:
