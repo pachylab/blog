@@ -32,8 +32,7 @@ function rootFor(id) {
 }
 
 function hint(value, limit) {
-  if (typeof value !== "string" || value.length > limit || /[\u0000-\u001f]/.test(value))
-    invalid()
+  if (typeof value !== "string" || value.length > limit || /[\u0000-\u001f]/.test(value)) invalid()
   return value
 }
 
@@ -126,8 +125,7 @@ function noteEntries(state, root) {
 }
 
 async function checkedBytes(store, entry, limit) {
-  if (!isRegularFile(entry) || !Number.isSafeInteger(entry.size) || entry.size > limit)
-    corrupt()
+  if (!isRegularFile(entry) || !Number.isSafeInteger(entry.size) || entry.size > limit) corrupt()
   const { bytes } = await store.readBlobBytes(entry)
   if (bytes.length !== entry.size || gitHash(bytes) !== entry.sha) corrupt()
   return bytes
