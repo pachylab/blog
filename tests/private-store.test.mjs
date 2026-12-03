@@ -79,8 +79,8 @@ test("private Git requests never use public paths and updates are non-force", as
   assert.equal((await store.readBlob(file)).text, "fixture")
   assert.equal(await store.createBlob("fixture", "utf-8"), blob)
   assert.deepEqual(await store.commit(state, [file], "Fixture"), { sha: next })
-  assert.equal(calls.some(({ path }) => path.startsWith(gitRoot + "/")), false)
-  assert.equal(calls.some(({ path }) => path === gitRoot), false)
+  const publicCalls = calls.filter(({ path }) => path === gitRoot || path.startsWith(gitRoot + "/"))
+  assert.equal(publicCalls.length, 0)
   assert.deepEqual(calls.at(-1), {
     path: root + "/git/refs/heads/main",
     method: "PATCH",
@@ -88,9 +88,10 @@ test("private Git requests never use public paths and updates are non-force", as
   })
 })
 
-test("private access rejects wrong identity, repository metadata and read permission", async () => {
+test("private access rejects invalid identity, metadata and permissions", async () => {
   const wrongUser = fixture()
-  await assert.rejects(createPrivateGitStore(wrongUser.api, env, actor + 1), { status: 403 })
+  const wrongIdentity = createPrivateGitStore(wrongUser.api, env, actor + 1)
+  await assert.rejects(wrongIdentity, { status: 403 })
   assert.equal(wrongUser.calls.length, 1)
   for (const overrides of [
     { id: 102 },
