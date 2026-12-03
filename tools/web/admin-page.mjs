@@ -84,8 +84,9 @@ export function renderAdminPage({
             </div>
             <ul id="notes" aria-label="공개 게시글 목록"></ul>
             <details id="private-library" ${demo ? "hidden" : ""}>
-              <summary>비공개 초안 (${production ? "GitHub 미발행 브랜치" : "이 브라우저"})</summary>
-              <p class="muted">${production ? "블로그에는 발행하지 않습니다. GitHub에서는 누구나 열람할 수 있습니다." : "이 기기의 브라우저 데이터입니다."}</p>
+              <summary>비공개 초안 (${production ? "전용 저장소" : "이 브라우저"})</summary>
+              <p class="muted">${production ? "별도 인증이 필요한 비공개 저장소입니다. 공개 블로그에는 발행하지 않습니다." : "이 기기의 브라우저 데이터입니다."}</p>
+              <a id="private-login" href="/api/private-auth?action=login" hidden>비공개 저장소 인증</a>
               <ul id="private-notes" aria-label="비공개 초안 목록"></ul>
               <p id="private-status" class="muted" role="status"></p>
             </details>
@@ -165,7 +166,7 @@ export function renderAdminPage({
           </details>
           <form id="note-form">
             <fieldset id="editor-fields" aria-labelledby="editor-heading">
-              <label>공개 범위 <select id="visibility"><option value="public">공개 · 발행</option><option value="private">${production ? "비공개 · GitHub 미발행 저장" : "비공개 · 이 브라우저에만 저장"}</option></select></label>
+              <label>공개 범위 <select id="visibility"><option value="public">공개 · 발행</option><option value="private">${production ? "비공개 · 전용 저장소" : "비공개 · 이 브라우저에만 저장"}</option></select></label>
               <p id="visibility-help" class="muted" aria-live="polite"></p>
               <label>제목 <input id="title" required maxlength="160" /></label>
               <div class="fields">
@@ -177,7 +178,7 @@ export function renderAdminPage({
                   <input id="subcategory" list="subcategories" maxlength="100" placeholder="예: sensors/vision" />
                   <datalist id="subcategories"></datalist>
                 </label>
-                <label>URL 이름
+                <label>URL 이름 (공개 시 사용)
                   <input id="slug" pattern="(?!(?:index)$)[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="80" required placeholder="예: robot-control" />
                 </label>
                 <label>태그 <input id="tags" placeholder="robotics, 제어" /></label>
