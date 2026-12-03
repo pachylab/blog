@@ -16,13 +16,18 @@ export function assertTreeParents(file, entries) {
   }
 }
 
-export function createGitContentStore(api, target) {
+// A scoped API is supplied only by a trusted server-side repository adapter.
+// The production review implementation is intentionally confined to the public store.
+export function createGitContentStore(api, target, root = gitRoot) {
+  if (target.mode === "production" && root !== gitRoot) {
+    throw new CmsError(403, "운영 검토는 공개 저장소에서만 사용할 수 있습니다.")
+  }
   async function snapshot() {
-    const reference = await api(gitRoot + "/git/ref/heads/" + target.branch)
+    const reference = await api(root + "/git/ref/heads/" + target.branch)
     const head = safeSha(reference.object?.sha)
-    const commit = await api(gitRoot + "/git/commits/" + head)
+    const commit = await api(root + "/git/commits/" + head)
     const tree = safeSha(commit.tree?.sha)
-    const { tree: entries, truncated } = await api(gitRoot + "/git/trees/" + tree + "?recursive=1")
+    const { tree: entries, truncated } = await api(root + "/git/trees/" + tree + "?recursive=1")
     if (truncated || !Array.isArray(entries)) {
       throw new CmsError(503, "저장소 목록 전체를 읽을 수 없습니다.")
     }
@@ -32,7 +37,7 @@ export function createGitContentStore(api, target) {
   async function readBlobBytes(entry) {
     if (!isRegularFile(entry)) throw new CmsError(404, "Markdown 글을 찾을 수 없습니다.")
     const revision = safeSha(entry.sha)
-    const blob = await api(gitRoot + "/git/blobs/" + revision)
+    const blob = await api(root + "/git/blobs/" + revision)
     if (blob.encoding !== "base64") throw new CmsError(422, "Markdown 형식을 읽을 수 없습니다.")
     return { revision, bytes: Buffer.from(blob.content, "base64") }
   }
@@ -44,12 +49,12 @@ export function createGitContentStore(api, target) {
   }
 
   async function createBlob(content, encoding = "base64") {
-    return safeSha((await api(gitRoot + "/git/blobs", "POST", { content, encoding })).sha)
+    return safeSha((await api(root + "/git/blobs", "POST", { content, encoding })).sha)
   }
 
   async function ensureWritable() {
     if (target.mode !== "production") return
-    const live = await api(gitRoot + "/branches/" + target.branch)
+    const live = await api(root + "/branches/" + target.branch)
     if (live.protected !== true) {
       throw new CmsError(403, "운영 브랜치의 보호 규칙을 먼저 적용하세요.")
     }
@@ -57,14 +62,14 @@ export function createGitContentStore(api, target) {
 
   async function commit({ head, tree }, files, message, { automatic = false } = {}) {
     const newTree = safeSha(
-      (await api(gitRoot + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
+      (await api(root + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
     )
     const change = { message, tree: newTree, parents: [head] }
     if (target.mode === "production") return requestReview(api, target, change, { automatic })
 
-    const sha = safeSha((await api(gitRoot + "/git/commits", "POST", change)).sha)
+    const sha = safeSha((await api(root + "/git/commits", "POST", change)).sha)
     try {
-      await api(gitRoot + "/git/refs/heads/" + target.branch, "PATCH", { sha, force: false })
+      await api(root + "/git/refs/heads/" + target.branch, "PATCH", { sha, force: false })
     } catch (error) {
       if ([409, 422].includes(error.status)) {
         throw new CmsError(
