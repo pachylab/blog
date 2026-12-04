@@ -585,7 +585,8 @@ export async function commitPublication(api, target, plan, { recheck = true } = 
   const store = createGitContentStore(api, target)
   if (recheck) {
     const live = await store.snapshot()
-    if (live.head !== head) throw new CmsError(409, "운영 브랜치가 변경되었습니다. 다시 검토하세요.")
+    if (live.head !== head)
+      throw new CmsError(409, "운영 브랜치가 변경되었습니다. 다시 검토하세요.")
     await store.ensureWritable()
   }
   const files = []
