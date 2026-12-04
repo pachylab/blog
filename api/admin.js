@@ -153,8 +153,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         if (action === "private-unpublish")
           throw new CmsError(409, "공개 취소 기능의 새 저장소 연동을 준비하고 있습니다.")
         const privateConfig = readPrivateConfig(env, req, now())
-        if (!privateConfig)
-          throw new CmsError(503, "비공개 저장소 인증 설정을 확인하세요.")
+        if (!privateConfig) throw new CmsError(503, "비공개 저장소 인증 설정을 확인하세요.")
         const privateSession = authorizedSession(req, privateConfig, now())
         if (!privateSession) throw new CmsError(403, "비공개 저장소에 별도로 로그인하세요.")
         const privateApi = github(privateSession.token, request)
@@ -168,9 +167,7 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         if (req.method === "POST" && ["private-save", "private-delete"].includes(action)) {
           const input = await json(req)
           const result =
-            action === "private-save"
-              ? await drafts.save(input, now())
-              : await drafts.remove(input)
+            action === "private-save" ? await drafts.save(input, now()) : await drafts.remove(input)
           return respond(res, 200, result)
         }
         return respond(res, 404, { error: "비공개 기능을 찾을 수 없습니다." })
