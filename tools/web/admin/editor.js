@@ -171,11 +171,19 @@ export function startEditor(api, { demo = false } = {}) {
   let mergedReceipt = null
   let recoveryPath = null
   let production = false
+  let privateReady = false
   let privateId = null
   let privateRevision = null
   let suggestedSlug = null
   let publicationTimer
   const isPrivate = () => field("visibility").value === "private"
+  const privateDraft = () => production && (isPrivate() || Boolean(privateId))
+  const independent = () => production && isPrivate() && !currentPath
+  const conversionBlocked = () =>
+    production && ((isPrivate() && Boolean(currentPath)) || (!isPrivate() && Boolean(privateId)))
+  const lockLocation = () =>
+    Boolean(currentPath || pendingReview) || (images.length > 0 && !independent())
+  const publicSlugPattern = field("slug").getAttribute("pattern")
   const compactWorkspace = matchMedia("(max-width: 55rem)")
   const manager = demo ? null : structureManagement(api, { changed: loadStructure, say })
   const templates = templateManagement(api, demo)
@@ -279,21 +287,36 @@ export function startEditor(api, { demo = false } = {}) {
 
   function visibilityChanged() {
     const local = isPrivate()
-    field("visibility-help").textContent = local
-      ? production
-        ? currentPath
-          ? "비공개 초안을 저장한 뒤 운영에서 공개를 취소합니다. GitHub 원문과 이력은 공개 상태입니다."
-          : "블로그에는 발행하지 않습니다. 공개 GitHub의 미발행 브랜치에 저장됩니다."
-        : "개발 환경에서는 이 브라우저에만 저장합니다."
-      : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 URL은 유지합니다."
+    const blocked = conversionBlocked()
+    field("visibility-help").textContent = blocked
+      ? "공개·비공개 전환 기능은 아직 사용할 수 없습니다. 원문은 변경되지 않습니다."
+      : local
+        ? production
+          ? privateReady
+            ? "비공개 전용 저장소에 저장합니다. URL은 발행 후보일 뿐이며 중복을 허용합니다."
+            : "비공개 저장소에 별도로 로그인하세요. 공개 저장소에는 저장하지 않습니다."
+          : "개발 환경에서는 이 브라우저에만 저장합니다."
+        : "공개 발행하면 본문과 첨부가 공개 GitHub에 기록됩니다. 기존 URL은 유지합니다."
     field("commit").textContent = local
-      ? production && currentPath
-        ? "비공개 저장 및 공개 취소"
-        : "비공개 저장"
+      ? "비공개 저장"
       : production
         ? "운영 자동 발행"
         : "GitHub 저장 및 발행 요청"
-    field("commit").disabled = demo || openedNote?.editable === false
+    field("commit").disabled =
+      demo || openedNote?.editable === false || blocked || (production && local && !privateReady)
+    field("visibility").disabled =
+      production && Boolean(currentPath || privateId || pendingReview || images.length)
+    const slug = field("slug")
+    slug.required = !independent()
+    if (independent()) slug.removeAttribute("pattern")
+    else if (publicSlugPattern) slug.setAttribute("pattern", publicSlugPattern)
+    const category = field("category")
+    if (independent() && ![...category.options].some((option) => option.value === "")) {
+      category.prepend(new Option("발행 후보 미정", ""))
+    }
+    category.disabled = lockLocation()
+    field("subcategory").readOnly = lockLocation()
+    slug.readOnly = lockLocation()
     field("check-slug").hidden = demo || local || Boolean(currentPath || pendingReview)
     field("new-private").hidden = demo
     field("apply-slug").hidden = true
@@ -301,12 +324,41 @@ export function startEditor(api, { demo = false } = {}) {
     suggestedSlug = null
   }
 
+  async function privateAuthorization() {
+    privateReady = false
+    const login = field("private-login")
+    login.hidden = true
+    try {
+      const result = await fetch("/api/private-auth?action=session", {
+        credentials: "same-origin",
+        cache: "no-store",
+      })
+      if (!result.ok) {
+        field("private-status").textContent = "비공개 인증 설정 또는 접근권한을 확인하세요."
+        // A revoked private session is cleared by the endpoint. A new login can recover it.
+        login.hidden = false
+        return false
+      }
+      const session = await result.json()
+      privateReady = session.enabled === true && session.authorized === true
+      login.hidden = !session.enabled || privateReady
+      if (!privateReady) field("private-status").textContent = "비공개 저장소 인증이 필요합니다."
+      return privateReady
+    } catch {
+      field("private-status").textContent = "비공개 인증 상태를 확인하지 못했습니다."
+      return false
+    } finally {
+      visibilityChanged()
+    }
+  }
+
   async function refreshPrivate() {
     if (demo) return
     const list = field("private-notes")
+    list.replaceChildren()
+    if (production && !(await privateAuthorization())) return
     try {
       const records = production ? await api("private-list") : await listPrivate()
-      list.replaceChildren()
       for (const record of records.sort((a, b) => b.updated - a.updated)) {
         const li = document.createElement("li")
         const open = document.createElement("button")
@@ -348,7 +400,13 @@ export function startEditor(api, { demo = false } = {}) {
       }
       field("private-status").textContent = records.length + "개 저장됨"
     } catch {
-      field("private-status").textContent = "미발행 목록을 불러오지 못했습니다."
+      list.replaceChildren()
+      if (production) {
+        privateReady = false
+        field("private-login").hidden = false
+        visibilityChanged()
+      }
+      field("private-status").textContent = "비공개 목록을 불러오지 못했습니다."
     }
   }
 
@@ -359,54 +417,19 @@ export function startEditor(api, { demo = false } = {}) {
       say("기존 발행 요청의 상태를 먼저 확인하세요.", true)
       return
     }
-    if (
-      production &&
-      !confirm(
-        currentPath
-          ? "초안을 보관하고 운영 블로그에서 이 글의 공개를 취소할까요? GitHub 원문과 이력은 남습니다."
-          : "블로그에는 발행하지 않지만 공개 GitHub에서 열람 가능합니다. 저장할까요?",
-      )
-    )
-      return
+    if (production && currentPath)
+      throw new Error("공개 글의 비공개 전환은 아직 사용할 수 없습니다.")
+    if (production && !privateReady)
+      throw new Error("비공개 저장소에 먼저 로그인하세요.")
     privateId ??= crypto.randomUUID()
     dirty = true
     persistDraft()
     if (production) {
       const result = await api("private-save", {
-        data: { ...payload(), privateId, privateRevision, acknowledgePublicGitHub: true },
+        data: { ...payload(), privateId, privateRevision },
       })
       privateRevision = result.revision
-      if (currentPath) {
-        persistDraft(true)
-        let withdrawal
-        try {
-          withdrawal = await api("private-unpublish", {
-            data: { privateId, privateRevision, confirmUnpublish: true },
-          })
-        } catch (error) {
-          say("초안 저장 완료. 공개 취소에 실패했습니다. " + error.message, true)
-          await refreshPrivate()
-          return
-        }
-        lastPublication = withdrawal
-        pendingReview = withdrawal.review ? withdrawal : null
-        if (!pendingReview) revision = withdrawal.revision
-        dirty = false
-        pendingDraft = false
-        clearTimeout(draftTimer)
-        persistDraft(true)
-        try {
-          sessionStorage.setItem(publicationKey, JSON.stringify(lastPublication))
-        } catch {
-          // The draft and review remain in GitHub.
-        }
-        mergedReceipt = null
-        field("open-published-edit").hidden = true
-        say("초안을 저장했습니다. 공개 취소의 검사와 배포 상태를 확인하세요.")
-        await refreshPrivate()
-        void checkPublication(0, true)
-        return
-      }
+      visibilityChanged()
     } else await savePrivate(privateRecord(payload(), images, privateId))
     dirty = false
     pendingDraft = false
@@ -420,7 +443,7 @@ export function startEditor(api, { demo = false } = {}) {
     }
     field("discard-draft").hidden = true
     field("draft-status").textContent = production
-      ? "GitHub 미발행 브랜치에 저장했습니다."
+      ? "비공개 전용 저장소에 저장했습니다."
       : "이 브라우저에 저장했습니다."
     say(production ? "미발행 저장 완료. 운영 블로그는 변경하지 않았습니다." : "비공개 저장 완료.")
     await refreshPrivate()
@@ -449,7 +472,9 @@ export function startEditor(api, { demo = false } = {}) {
     privateId = data?.privateId ?? null
     privateRevision = data?.privateRevision ?? null
     field("visibility").value =
-      data?.visibility ?? (production && !data?.path ? "private" : "public")
+      production && privateId
+        ? "private"
+        : (data?.visibility ?? (production && !data?.path ? "private" : "public"))
     currentPath = data?.path ?? null
     revision = data?.revision ?? null
     images = data?.attachments ?? (data?.images ?? []).map((bytes) => ({ bytes }))
@@ -463,6 +488,10 @@ export function startEditor(api, { demo = false } = {}) {
         : data?.category)
     const category = field("category")
     category.replaceChildren(...editableCategories().map((item) => new Option(item.name, item.id)))
+    if (independent()) {
+      category.prepend(new Option("발행 후보 미정", ""))
+      category.value = ""
+    }
     if (root) {
       if (!editableCategories().some((item) => item.id === root))
         category.append(new Option(categoryName(root), root))
@@ -508,7 +537,7 @@ export function startEditor(api, { demo = false } = {}) {
       .filter(Boolean)
       .join(" · ")
     body.reset(data?.markdown ?? "")
-    const locked = Boolean(currentPath || pendingReview) || images.length > 0
+    const locked = lockLocation()
     category.disabled = locked
     field("subcategory").readOnly = locked
     field("slug").readOnly = locked
@@ -625,7 +654,14 @@ export function startEditor(api, { demo = false } = {}) {
       id: value,
       name: text,
     }))
-    replaceOptions("category", editableCategories())
+    if (independent()) {
+      const value = field("category").value
+      const rows = editableCategories()
+      if (value && !rows.some((item) => item.id === value)) {
+        rows.push({ id: value, name: categoryName(value) })
+      }
+      replaceOptions("category", rows, "발행 후보 미정")
+    } else replaceOptions("category", editableCategories())
     replaceOptions("document-destination", editableCategories())
     replaceOptions("bulk-destination", editableCategories())
     replaceOptions("filter-category", registryCategories(), "전체 카테고리")
@@ -835,7 +871,7 @@ export function startEditor(api, { demo = false } = {}) {
     const controller = new AbortController()
     previewRequest = controller
     try {
-      if (isPrivate()) {
+      if (isPrivate() || privateDraft()) {
         previewHtml = privatePreview(body.read())
         field("preview-status").textContent = "비공개 원문 표시 · 서버 전송 없음"
         displayPreview()
@@ -904,14 +940,12 @@ export function startEditor(api, { demo = false } = {}) {
             throw new Error("최대 12개, 합계 2.9 MB까지 첨부할 수 있습니다.")
           const { path, category, subcategory, slug } = payload()
           const asset = isPrivate()
-            ? await localImage(bytes, path?.split("/").at(-1).slice(0, -3) ?? slug)
+            ? await localImage(bytes, path?.split("/").at(-1).slice(0, -3) ?? slug, independent())
             : await api("attach", { data: { path, category, subcategory, slug, bytes } })
           images = list
           const found = images.find((image) => image.bytes === bytes)
           found.relative = asset.relative
-          field("category").disabled = true
-          field("subcategory").readOnly = true
-          field("slug").readOnly = true
+          visibilityChanged()
           field("remove-images").hidden = false
           replaceSelection("\n![첨부 이미지](" + asset.relative + ")\n")
         }
@@ -1042,6 +1076,7 @@ export function startEditor(api, { demo = false } = {}) {
         return
       }
     }
+    if (conversionBlocked()) throw new Error("공개·비공개 전환 기능은 아직 사용할 수 없습니다.")
     if (isPrivate()) return persistPrivate()
     if (!(await checkSlug())) {
       if (mergedReceipt?.path === field("current-path").textContent) {
@@ -1284,6 +1319,9 @@ export function startEditor(api, { demo = false } = {}) {
       say(error.message, true)
     }
   })
+  field("private-login")?.addEventListener("click", (event) => {
+    if (working || !canLeave()) event.preventDefault()
+  })
   field("new-private").addEventListener("click", () => {
     if (working || !canLeave()) return
     populate({ visibility: "private" })
@@ -1361,10 +1399,7 @@ export function startEditor(api, { demo = false } = {}) {
         markdown.value = markdown.value.replaceAll("![첨부 이미지](" + relative + ")", "")
     }
     images = []
-    const locked = Boolean(currentPath || pendingReview)
-    field("category").disabled = locked
-    field("slug").readOnly = locked
-    field("subcategory").readOnly = locked
+    visibilityChanged()
     field("remove-images").hidden = true
     markChanged()
   })
