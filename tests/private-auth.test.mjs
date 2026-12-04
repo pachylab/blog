@@ -14,6 +14,7 @@ import {
 import { github } from "../tools/web/content.mjs"
 import { productionTarget, repository, repositoryId } from "../tools/web/targets.mjs"
 import { createPrivateAuth } from "../api/private-auth.js"
+import { createAdmin } from "../api/admin.js"
 
 const origin = productionTarget.adminOrigin
 const host = new URL(origin).host
@@ -245,4 +246,76 @@ test("private auth endpoint is disabled without parent and rejects cross-origin 
   assert.ok(cleared.every((value) => value.includes("Max-Age=0")))
   assert.ok(cleared.some((value) => value.startsWith(privateSessionCookie + "=")))
   assert.ok(!cleared.some((value) => value.startsWith(sessionCookie + "=")))
+})
+
+test("admin rejects private operations without the separate session and never falls back", async () => {
+  const f = fixture()
+  const handler = createAdmin({ env, request: f.request, now: () => now })
+  const parent = await f.parent()
+  f.calls.length = 0
+  for (const action of ["private-list", "private-note"]) {
+    const res = response()
+    await handler(req(parent, { url: "/api/admin?action=" + action }), res)
+    assert.equal(res.status, 403)
+    assert.equal(res.headers["Cache-Control"], "no-store")
+  }
+  for (const action of ["private-save", "private-delete", "private-unpublish"]) {
+    const res = response()
+    await handler(
+      req(parent, {
+        method: "POST",
+        url: "/api/admin?action=" + action,
+        headers: { host, cookie: parent, origin, "content-type": "application/json" },
+        body: {},
+      }),
+      res,
+    )
+    assert.equal(res.status, action === "private-unpublish" ? 409 : 403)
+  }
+  assert.equal(f.calls.length, 0)
+})
+
+test("admin logout clears both session families and requests both token revocations", async () => {
+  const f = fixture()
+  const parent = await f.parent()
+  const config = readPrivateConfig(env, req(parent), now)
+  const cookies = parent + "; " + pair(await f.login(config, parent))
+  const handler = createAdmin({ env, request: f.request, now: () => now })
+  f.calls.length = 0
+  const res = response()
+  await handler(
+    req(cookies, {
+      method: "POST",
+      url: "/api/admin?action=logout",
+      headers: { host, cookie: cookies, origin },
+    }),
+    res,
+  )
+  assert.equal(res.status, 200)
+  const cleared = res.headers["Set-Cookie"]
+  assert.equal(cleared.length, 4)
+  assert.ok(cleared.every((value) => value.includes("Max-Age=0")))
+  assert.ok(cleared.some((value) => value.startsWith(sessionCookie + "=")))
+  assert.ok(cleared.some((value) => value.startsWith(privateSessionCookie + "=")))
+  assert.deepEqual(f.calls, [
+    { path: "/applications/fixture-private/token", method: "DELETE" },
+    { path: "/applications/fixture-public/token", method: "DELETE" },
+  ])
+})
+
+test("admin rejects private requests after repository visibility changes", async () => {
+  const f = fixture()
+  const parent = await f.parent()
+  const config = readPrivateConfig(env, req(parent), now)
+  const cookies = parent + "; " + pair(await f.login(config, parent))
+  const handler = createAdmin({ env, request: f.request, now: () => now })
+  f.settings.visibility = "public"
+  f.calls.length = 0
+  const res = response()
+  await handler(req(cookies, { url: "/api/admin?action=private-list" }), res)
+  assert.equal(res.status, 403)
+  assert.ok(!f.calls.some(({ path }) => path.includes("/git/")))
+  const status = response()
+  await handler(req(cookies, { url: "/api/admin?action=session" }), status)
+  assert.equal(JSON.parse(status.body).authorized, true)
 })
