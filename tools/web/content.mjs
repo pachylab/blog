@@ -455,7 +455,7 @@ export async function suggestNoteSlug(api, input, target = previewTarget) {
   )
 }
 
-export async function publish(api, input, now = Date.now(), target = previewTarget) {
+export async function planPublication(api, input, now = Date.now(), target = previewTarget) {
   if (input.visibility !== undefined && input.visibility !== "public")
     throw new ContentValidationError(400, "비공개 글은 공개 저장소에 발행할 수 없습니다.")
   const body = input.markdown
@@ -574,6 +574,20 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
         throw new ContentValidationError(409, "이미지 버전이 일치하지 않습니다.")
     } else additions.push(asset)
   }
+  return { snapshot, path, route, aliases, raw, assets, additions, expectedRevision }
+}
+
+// A plan contains only validated data and a pinned public snapshot. Planning
+// performs no Git writes; only the server-side caller may execute the plan.
+export async function commitPublication(api, target, plan, { recheck = true } = {}) {
+  const { snapshot, path, route, raw, additions, expectedRevision } = plan
+  const { entries, head } = snapshot
+  const store = createGitContentStore(api, target)
+  if (recheck) {
+    const live = await store.snapshot()
+    if (live.head !== head) throw new CmsError(409, "운영 브랜치가 변경되었습니다. 다시 검토하세요.")
+    await store.ensureWritable()
+  }
   const files = []
   for (const asset of additions) {
     const sha = await store.createBlob(asset.bytes)
@@ -602,4 +616,9 @@ export async function publish(api, input, now = Date.now(), target = previewTarg
       : "manual"
   }
   return record
+}
+
+export async function publish(api, input, now = Date.now(), target = previewTarget) {
+  const plan = await planPublication(api, input, now, target)
+  return commitPublication(api, target, plan, { recheck: false })
 }
