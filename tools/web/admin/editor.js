@@ -419,8 +419,7 @@ export function startEditor(api, { demo = false } = {}) {
     }
     if (production && currentPath)
       throw new Error("공개 글의 비공개 전환은 아직 사용할 수 없습니다.")
-    if (production && !privateReady)
-      throw new Error("비공개 저장소에 먼저 로그인하세요.")
+    if (production && !privateReady) throw new Error("비공개 저장소에 먼저 로그인하세요.")
     privateId ??= crypto.randomUUID()
     dirty = true
     persistDraft()
