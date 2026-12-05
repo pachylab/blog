@@ -34,14 +34,10 @@ export function publicDraftInput(draft) {
     { images: draft.attachments.map((asset) => asset.bytes) },
     "content/" + draft.slug + ".md",
   )
-  const mapping = new Map(
-    assets.map((asset) => ["./media/" + asset.path.split("/").at(-1), asset]),
-  )
+  const mapping = new Map(assets.map((asset) => ["./media/" + asset.path.split("/").at(-1), asset]))
   if (
     mapping.size !== draft.attachments.length ||
-    draft.attachments.some(
-      (asset) => mapping.get(asset.relative)?.bytes !== asset.bytes,
-    )
+    draft.attachments.some((asset) => mapping.get(asset.relative)?.bytes !== asset.bytes)
   )
     invalid("비공개 첨부파일의 경로 또는 내용이 일치하지 않습니다.")
 
@@ -78,7 +74,11 @@ export function publicDraftInput(draft) {
     if (offset < 0 || source.indexOf(node.url, offset + node.url.length) !== -1)
       invalid("첨부파일 주소가 모호합니다. 이미지 주소를 다시 입력하세요.")
 
-    edits.push({ start: start + offset, end: start + offset + node.url.length, url: asset.relative })
+    edits.push({
+      start: start + offset,
+      end: start + offset + node.url.length,
+      url: asset.relative,
+    })
     used.add(node.url)
   })
 
