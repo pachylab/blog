@@ -2,6 +2,7 @@ import { markdownInput } from "./markdown-input.js"
 import { templateManagement } from "./templates.js"
 import { structureManagement } from "./structure.js"
 import { reconcileReview } from "./publication-edit.js"
+import { reviewPrivatePublication } from "./private-publication-review.js"
 import {
   deletePrivate,
   listPrivate,
@@ -285,6 +286,14 @@ export function startEditor(api, { demo = false } = {}) {
     location.textContent = path || ""
   }
 
+  function updatePrivatePublicationButton() {
+    const button = field("private-publish-review")
+    if (!button) return
+    button.hidden = demo || !production || !isPrivate() || !privateId || !privateRevision
+    button.disabled = !privateReady || dirty || Boolean(currentPath || pendingReview)
+    button.title = dirty ? "수정한 내용을 먼저 비공개 저장하세요." : ""
+  }
+
   function visibilityChanged() {
     const local = isPrivate()
     const blocked = conversionBlocked()
@@ -322,6 +331,7 @@ export function startEditor(api, { demo = false } = {}) {
     field("apply-slug").hidden = true
     field("slug-status").textContent = ""
     suggestedSlug = null
+    updatePrivatePublicationButton()
   }
 
   async function privateAuthorization() {
@@ -440,6 +450,7 @@ export function startEditor(api, { demo = false } = {}) {
     } catch {
       // The explicit draft save already succeeded.
     }
+    updatePrivatePublicationButton()
     field("discard-draft").hidden = true
     field("draft-status").textContent = production
       ? "비공개 전용 저장소에 저장했습니다."
@@ -564,6 +575,7 @@ export function startEditor(api, { demo = false } = {}) {
     field("latest-panel").hidden = true
     field("resolve-conflict").hidden = true
     dirty = Boolean(data?.localDraft)
+    updatePrivatePublicationButton()
     pendingDraft = false
     updatePath()
     updateSubcategories()
@@ -603,6 +615,7 @@ export function startEditor(api, { demo = false } = {}) {
   function markChanged() {
     body.read()
     dirty = true
+    updatePrivatePublicationButton()
     pendingDraft = true
     updatePath()
     clearTimeout(draftTimer)
@@ -973,6 +986,7 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   function settlePublication(item, info) {
+    if (item.intent === "private-publish") return
     const next = reconcileReview(
       {
         ...payload(),
@@ -1064,6 +1078,62 @@ export function startEditor(api, { demo = false } = {}) {
           "GitHub에 저장한 커밋의 발행 상태를 조회하지 못했습니다. " + error.message
       }
     }
+  }
+
+  async function publishPrivate() {
+    if (
+      !production ||
+      !privateReady ||
+      !isPrivate() ||
+      !privateId ||
+      !privateRevision ||
+      dirty ||
+      currentPath ||
+      pendingReview
+    )
+      throw new Error("저장된 비공개 글을 열고 수정 내용을 먼저 비공개 저장하세요.")
+    const selection = { privateId, privateRevision }
+    const plan = await api("private-prepare-publication", { data: selection })
+    if (
+      plan.privateId !== selection.privateId ||
+      plan.privateRevision !== selection.privateRevision ||
+      typeof plan.approval !== "string"
+    )
+      throw new Error("공개 발행 계획과 선택한 비공개 버전이 일치하지 않습니다.")
+    if (!(await reviewPrivatePublication(plan, images))) return
+    if (
+      privateId !== selection.privateId ||
+      privateRevision !== selection.privateRevision ||
+      !isPrivate() ||
+      dirty ||
+      Date.now() >= plan.expiresAt
+    )
+      throw new Error("비공개 글 또는 승인 상태가 변경되었습니다. 다시 검토하세요.")
+    const result = await api("private-publish", {
+      data: { ...selection, approval: plan.approval, confirmPublic: true },
+    })
+    // Keep the independent draft and its revision untouched. The public receipt
+    // must not participate in the ordinary editor's pending-review reconciliation.
+    lastPublication = {
+      sha: result.sha,
+      path: result.path,
+      route: result.route,
+      revision: result.revision,
+      review: result.review,
+      reviewRef: result.reviewRef,
+      autoMerge: result.autoMerge,
+      intent: "private-publish",
+    }
+    try {
+      sessionStorage.setItem(publicationKey, JSON.stringify(lastPublication))
+    } catch {
+      // The public review remains in GitHub.
+    }
+    mergedReceipt = null
+    field("open-published-edit").hidden = true
+    say("공개 발행을 요청했습니다. 비공개 원본은 유지됩니다.")
+    void checkPublication()
+    await refreshNotes()
   }
 
   async function submit() {
@@ -1489,6 +1559,7 @@ export function startEditor(api, { demo = false } = {}) {
     persistDraft()
     say("저장 기준을 최신 버전으로 변경했습니다. 검토 후 다시 저장하세요.")
   })
+  field("private-publish-review")?.addEventListener("click", () => void run(publishPrivate))
   field("check-publication").addEventListener("click", () => void checkPublication())
   form.addEventListener("submit", (event) => {
     event.preventDefault()
