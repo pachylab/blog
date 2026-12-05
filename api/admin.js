@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { publication } from "../tools/web/publication.mjs"
 import { deploymentTarget, previewTarget, productionTarget } from "../tools/web/targets.mjs"
 import { renderAdminPage } from "../tools/web/admin-page.mjs"
@@ -20,6 +21,7 @@ import { ContentValidationError } from "../tools/web/cms-error.mjs"
 import { hiddenNoteRoutes } from "../tools/web/private-notes.mjs"
 import { createPrivateGitStore } from "../tools/web/private-store.mjs"
 import { privateDraftService } from "../tools/web/private-drafts.mjs"
+import { privatePublication } from "../tools/web/private-publication.mjs"
 import {
   authorizedSession,
   cookie,
@@ -160,6 +162,38 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         await verifyWriter(privateApi, privateSession, privateConfig)
         const store = await createPrivateGitStore(privateApi, env, privateSession.id)
         const drafts = privateDraftService(store)
+        if (
+          req.method === "POST" &&
+          ["private-prepare-publication", "private-publish"].includes(action)
+        ) {
+          const input = await json(req)
+          const publicApi = github(session.token, request)
+          await verifyWriter(publicApi, session, config)
+          const binding = createHash("sha256")
+            .update(JSON.stringify([privateConfig.parentBinding, privateSession.token]))
+            .digest("hex")
+          const conversion = privatePublication({
+            drafts,
+            publicApi,
+            key: privateConfig.key,
+            actor: privateSession.id,
+            binding,
+            now,
+          })
+          const selection = {
+            privateId: input.privateId,
+            privateRevision: input.privateRevision,
+          }
+          const result =
+            action === "private-prepare-publication"
+              ? await conversion.prepare(selection)
+              : await conversion.publish({
+                  ...selection,
+                  approval: input.approval,
+                  confirmPublic: input.confirmPublic,
+                })
+          return respond(res, 200, result)
+        }
         if (req.method === "GET" && action === "private-list")
           return respond(res, 200, await drafts.list())
         if (req.method === "GET" && action === "private-note")
