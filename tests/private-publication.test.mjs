@@ -81,7 +81,9 @@ function fixture() {
       return { sha: "e".repeat(40) }
     }
     if (route === gitRoot + "/git/refs" && method === "POST") return {}
-    if (route === gitRoot + "/git/commits/" + "e".repeat(40)) return change
+    if (route === gitRoot + "/git/commits/" + "e".repeat(40)) {
+      return { tree: { sha: change.tree }, parents: change.parents.map((sha) => ({ sha })) }
+    }
     if (route === gitRoot + "/pulls" && method === "POST") {
       review = {
         number: 7,
