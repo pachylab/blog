@@ -57,8 +57,7 @@ function fixture() {
     if (route === gitRoot + "/git/commits/" + head) return { tree: { sha: initialTree } }
     if (route === gitRoot + "/git/trees/" + initialTree + "?recursive=1") {
       const entries = [registry.entry]
-      if (occupied)
-        entries.push({ path, type: "blob", mode: "100644", sha: revision, size: 12 })
+      if (occupied) entries.push({ path, type: "blob", mode: "100644", sha: revision, size: 12 })
       return { tree: entries, truncated: false }
     }
     if (route === gitRoot + "/git/blobs/" + registry.entry.sha) return registry.blob
@@ -159,10 +158,9 @@ test("private image conversion preserves code samples and reference syntax", () 
 test("unused or mismatched private attachment references are rejected", () => {
   const { draft } = fixture()
   assert.throws(() => publicDraftInput({ ...draft, markdown: "No image" }), { status: 400 })
-  assert.throws(
-    () => publicDraftInput({ ...draft, markdown: "[download](" + relative + ")" }),
-    { status: 400 },
-  )
+  assert.throws(() => publicDraftInput({ ...draft, markdown: "[download](" + relative + ")" }), {
+    status: 400,
+  })
   assert.throws(
     () =>
       publicDraftInput({
