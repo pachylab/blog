@@ -140,8 +140,13 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
     cookie: flow.cookie,
   })
   assert.equal(callback.headers.get("location"), "/api/admin")
-  const [cleared, issued] = callback.headers.get("set-cookie")
-  assert.match(cleared, /Max-Age=0/)
+  const cookies = callback.headers.get("set-cookie")
+  assert.equal(cookies.length, 4)
+  const issued = cookies.find((value) => value.startsWith("__Host-pachylab_session="))
+  const cleared = cookies.filter((value) => value !== issued)
+  assert.equal(cleared.length, 3)
+  assert.ok(cleared.every((value) => value.includes("Max-Age=0")))
+  assert.ok(issued)
   assert.match(issued, /HttpOnly; Secure; SameSite=Lax/)
   assert.ok(!issued.includes("ghu_testOnly"))
   const cookie = issued.split(";")[0]
@@ -174,7 +179,10 @@ test("CMS checks OAuth state, account, repo scope, cookie expiry and write origi
     body: {},
   })
   assert.equal(logout.status, 200)
-  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/)
+  const expired = logout.headers.get("set-cookie")
+  assert.equal(expired.length, 4)
+  assert.ok(expired.every((value) => value.includes("Max-Age=0")))
+  assert.ok(expired.some((value) => value.startsWith("__Host-pachylab_session=;")))
   now += 3_601_000
   assert.equal(
     (await call(handler, "/api/admin?action=session", { cookie })).body.authorized,

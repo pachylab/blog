@@ -39,8 +39,8 @@ export function privateRecord(data, attachments, id, now = Date.now()) {
 }
 
 // Match the CMS's content-addressed filename; the server validates bytes on publication.
-export async function localImage(bytes, post) {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(post ?? "")) {
+export async function localImage(bytes, post, independent = false) {
+  if (!independent && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(post ?? "")) {
     throw new Error("이미지를 첨부하기 전에 URL 이름을 입력하세요.")
   }
   const data = Uint8Array.from(atob(bytes), (char) => char.charCodeAt(0))
@@ -57,7 +57,8 @@ export async function localImage(bytes, post) {
   const name = Array.from(new Uint8Array(hash).slice(0, 16), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("")
-  return { relative: "./media/" + encodeURIComponent(post) + "/" + name + "." + ext }
+  const prefix = independent ? "./media/" : "./media/" + encodeURIComponent(post) + "/"
+  return { relative: prefix + name + "." + ext }
 }
 
 export function rebaseAttachments(markdown, images, oldSlug, newSlug) {

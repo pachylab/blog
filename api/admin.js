@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { publication } from "../tools/web/publication.mjs"
 import { deploymentTarget, previewTarget, productionTarget } from "../tools/web/targets.mjs"
 import { renderAdminPage } from "../tools/web/admin-page.mjs"
@@ -17,14 +18,10 @@ import { changeTemplate } from "../tools/web/online-templates.mjs"
 import { createGitContentStore } from "../tools/web/git-content-store.mjs"
 import { readRegistry } from "../tools/web/registry-state.mjs"
 import { ContentValidationError } from "../tools/web/cms-error.mjs"
-import {
-  deletePrivateNote,
-  hiddenNoteRoutes,
-  listPrivateNotes,
-  openPrivateNote,
-  savePrivateNote,
-  unpublishPrivateNote,
-} from "../tools/web/private-notes.mjs"
+import { hiddenNoteRoutes } from "../tools/web/private-notes.mjs"
+import { createPrivateGitStore } from "../tools/web/private-store.mjs"
+import { privateDraftService } from "../tools/web/private-drafts.mjs"
+import { privatePublication } from "../tools/web/private-publication.mjs"
 import {
   authorizedSession,
   cookie,
@@ -32,7 +29,10 @@ import {
   oauthCookie,
   oauthStart,
   OAuthError,
+  privateOAuthCookie,
+  privateSessionCookie,
   readConfig,
+  readPrivateConfig,
   revoke,
   sessionCookie,
   verifyWriter,
@@ -127,37 +127,86 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
       }
       if (callback) {
         const login = await oauthCallback(req, url, config, now(), request)
-        return redirect(res, "/api/admin", [cookie(oauthCookie, "", 0), login])
+        return redirect(res, "/api/admin", [
+          cookie(oauthCookie, "", 0),
+          cookie(privateOAuthCookie, "", 0),
+          cookie(privateSessionCookie, "", 0),
+          login,
+        ])
       }
       if (req.method === "POST" && action === "logout") {
+        const privateConfig = readPrivateConfig(env, req, now())
+        const privateSession = privateConfig && authorizedSession(req, privateConfig, now())
+        if (privateSession) await revoke(privateSession, privateConfig, request)
         await revoke(session, config, request)
-        res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
+        res.setHeader("Set-Cookie", [
+          cookie(sessionCookie, "", 0),
+          cookie(oauthCookie, "", 0),
+          cookie(privateSessionCookie, "", 0),
+          cookie(privateOAuthCookie, "", 0),
+        ])
         return respond(res, 200, { authorized: false })
       }
       if (!session) return respond(res, 401, { error: "GitHub 관리자 로그인이 필요합니다." })
-      const api = github(session.token, request)
       if (action?.startsWith("private-")) {
+        // Legacy public-repository draft writes are deliberately disabled.
         if (target.mode !== "production")
-          throw new CmsError(403, "운영 관리자에서 미발행 저장소를 사용하세요.")
-        if (req.method === "GET" && action === "private-list")
-          return respond(res, 200, await listPrivateNotes(api))
-        if (req.method === "GET" && action === "private-note")
-          return respond(res, 200, await openPrivateNote(api, url.searchParams.get("id")))
+          throw new CmsError(403, "운영 관리자에서 비공개 저장소를 사용하세요.")
+        if (action === "private-unpublish")
+          throw new CmsError(409, "공개 취소 기능의 새 저장소 연동을 준비하고 있습니다.")
+        const privateConfig = readPrivateConfig(env, req, now())
+        if (!privateConfig) throw new CmsError(503, "비공개 저장소 인증 설정을 확인하세요.")
+        const privateSession = authorizedSession(req, privateConfig, now())
+        if (!privateSession) throw new CmsError(403, "비공개 저장소에 별도로 로그인하세요.")
+        const privateApi = github(privateSession.token, request)
+        await verifyWriter(privateApi, privateSession, privateConfig)
+        const store = await createPrivateGitStore(privateApi, env, privateSession.id)
+        const drafts = privateDraftService(store)
         if (
           req.method === "POST" &&
-          ["private-save", "private-delete", "private-unpublish"].includes(action)
+          ["private-prepare-publication", "private-publish"].includes(action)
         ) {
           const input = await json(req)
-          await verifyWriter(api, session, config)
+          const publicApi = github(session.token, request)
+          await verifyWriter(publicApi, session, config)
+          const binding = createHash("sha256")
+            .update(JSON.stringify([privateConfig.parentBinding, privateSession.token]))
+            .digest("hex")
+          const conversion = privatePublication({
+            drafts,
+            publicApi,
+            key: privateConfig.key,
+            actor: privateSession.id,
+            binding,
+            now,
+          })
+          const selection = {
+            privateId: input.privateId,
+            privateRevision: input.privateRevision,
+          }
           const result =
-            action === "private-save"
-              ? await savePrivateNote(api, input, now())
-              : action === "private-unpublish"
-                ? await unpublishPrivateNote(api, input)
-                : await deletePrivateNote(api, input)
+            action === "private-prepare-publication"
+              ? await conversion.prepare(selection)
+              : await conversion.publish({
+                  ...selection,
+                  approval: input.approval,
+                  confirmPublic: input.confirmPublic,
+                })
           return respond(res, 200, result)
         }
+        if (req.method === "GET" && action === "private-list")
+          return respond(res, 200, await drafts.list())
+        if (req.method === "GET" && action === "private-note")
+          return respond(res, 200, await drafts.open(url.searchParams.get("id")))
+        if (req.method === "POST" && ["private-save", "private-delete"].includes(action)) {
+          const input = await json(req)
+          const result =
+            action === "private-save" ? await drafts.save(input, now()) : await drafts.remove(input)
+          return respond(res, 200, result)
+        }
+        return respond(res, 404, { error: "비공개 기능을 찾을 수 없습니다." })
       }
+      const api = github(session.token, request)
       if (req.method === "GET" && action === "registry")
         return respond(res, 200, await getStructure(api, target))
       if (req.method === "GET" && action === "notes")
@@ -223,8 +272,17 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         const reason = error instanceof OAuthError ? error.reason : "auth"
         return redirect(res, "/api/admin?login_error=" + reason, cookie(oauthCookie, "", 0))
       }
-      const status = error instanceof CmsError ? error.status : 500
-      if (status === 401) res.setHeader("Set-Cookie", cookie(sessionCookie, "", 0))
+      let status = error instanceof CmsError ? error.status : 500
+      if (status === 401 && action?.startsWith("private-")) {
+        res.setHeader("Set-Cookie", cookie(privateSessionCookie, "", 0))
+        status = 403
+      } else if (status === 401) {
+        res.setHeader("Set-Cookie", [
+          cookie(sessionCookie, "", 0),
+          cookie(privateSessionCookie, "", 0),
+          cookie(privateOAuthCookie, "", 0),
+        ])
+      }
       return respond(res, status, {
         ...(error instanceof ContentValidationError && {
           kind: "contentValidation",

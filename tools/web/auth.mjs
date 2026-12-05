@@ -7,10 +7,13 @@ import {
 } from "node:crypto"
 import { CmsError, github } from "./content.mjs"
 import { deploymentTarget, repository, repositoryId } from "./targets.mjs"
+import { privateRepository } from "./private-store.mjs"
 
 const loginEndpoint = "https://github.com/login/oauth/"
 export const sessionCookie = "__Host-pachylab_session"
 export const oauthCookie = "__Host-pachylab_oauth"
+export const privateSessionCookie = "__Host-pachylab_private_session"
+export const privateOAuthCookie = "__Host-pachylab_private_oauth"
 const sessionSeconds = 3600
 const authorizationSeconds = 600
 const exchangeReasons = new Map([
@@ -78,8 +81,55 @@ function tokenFrom(req, name) {
     ?.slice(prefix.length)
 }
 
+// Derived only from the verified public session on the canonical production host.
+export function readPrivateConfig(env, req, now) {
+  if (env.PACHYLAB_PRIVATE_AUTH_ENABLED !== "true") return null
+  const publicConfig = readConfig(env, req.headers.host)
+  if (
+    !publicConfig ||
+    publicConfig.target.mode !== "production" ||
+    publicConfig.origin !== publicConfig.target.adminOrigin ||
+    req.headers.host !== new URL(publicConfig.origin).host
+  )
+    return null
+
+  const parent = authorizedSession(req, publicConfig, now)
+  if (!parent || !Number.isSafeInteger(parent.id) || parent.id <= 0) return null
+  const clientId = env.PACHYLAB_PRIVATE_APP_CLIENT_ID?.trim()
+  const clientSecret = env.PACHYLAB_PRIVATE_APP_CLIENT_SECRET?.trim()
+  const secret = env.PACHYLAB_PRIVATE_SESSION_KEY
+  if (
+    !clientId ||
+    !clientSecret ||
+    clientId === publicConfig.clientId ||
+    clientSecret === publicConfig.clientSecret ||
+    typeof secret !== "string"
+  )
+    return null
+
+  try {
+    const key = Buffer.from(secret, "base64url")
+    if (key.length !== 32 || key.toString("base64url") !== secret || key.equals(publicConfig.key))
+      return null
+    return {
+      ...publicConfig,
+      clientId,
+      clientSecret,
+      key,
+      privateTarget: privateRepository(env),
+      adminIds: new Set([String(parent.id)]),
+      parentUntil: parent.until,
+      parentBinding: createHash("sha256").update(tokenFrom(req, sessionCookie)).digest("hex"),
+    }
+  } catch {
+    return null
+  }
+}
+
 function binding(config, name) {
-  return Buffer.from(JSON.stringify([name, config.target.mode, config.origin, config.clientId]))
+  const identity = [name, config.target.mode, config.origin, config.clientId]
+  if (config.privateTarget) identity.push(config.privateTarget.id, config.parentBinding)
+  return Buffer.from(JSON.stringify(identity))
 }
 
 function seal(config, name, data) {
@@ -113,13 +163,14 @@ function equals(a, b) {
 }
 
 function callbackUrl(config) {
-  return config.origin + "/api/admin"
+  return config.origin + (config.privateTarget ? "/api/private-auth" : "/api/admin")
 }
 
 export function oauthStart(config, now) {
   const state = randomBytes(24).toString("base64url")
   const verifier = randomBytes(32).toString("base64url")
-  const value = seal(config, oauthCookie, {
+  const name = config.privateTarget ? privateOAuthCookie : oauthCookie
+  const value = seal(config, name, {
     state,
     verifier,
     until: now + authorizationSeconds * 1000,
@@ -133,11 +184,13 @@ export function oauthStart(config, now) {
   })
   return {
     redirect: loginEndpoint + "authorize?" + query,
-    cookie: cookie(oauthCookie, value, authorizationSeconds),
+    cookie: cookie(name, value, authorizationSeconds),
   }
 }
 
-async function assertRepositoryAccess(api, target) {
+async function assertRepositoryAccess(api, config) {
+  if (config.privateTarget) return assertPrivateRepositoryAccess(api, config.privateTarget)
+  const target = config.target
   const repo = await api("/repositories/" + repositoryId)
   if (repo.id !== repositoryId || repo.full_name !== repository || !repo.permissions?.push) {
     throw new OAuthError(403, "관리자에게 이 저장소의 편집 권한이 필요합니다.", "repository")
@@ -164,6 +217,50 @@ async function assertRepositoryAccess(api, target) {
       "GitHub App에 pachylab/blog 저장소 하나를 선택하세요.",
       "installation",
     )
+  }
+}
+
+// Private OAuth is a separate App, scoped to one private repository. The
+// public App's existing scope and cookie binding remain unchanged.
+async function assertPrivateRepositoryAccess(api, target) {
+  const repo = await api("/repositories/" + target.id)
+  if (
+    repo?.id !== target.id ||
+    repo.full_name !== target.name ||
+    repo.private !== true ||
+    repo.visibility !== "private" ||
+    repo.default_branch !== target.branch ||
+    repo.archived !== false ||
+    repo.permissions?.pull !== true ||
+    repo.permissions?.push !== true
+  ) {
+    throw new OAuthError(403, "비공개 저장소의 접근권한을 확인하세요.", "repository")
+  }
+  const { installations } = await api("/user/installations?per_page=100")
+  const own = installations?.find(
+    (installation) =>
+      Number.isSafeInteger(installation.id) &&
+      installation.id > 0 &&
+      Number.isSafeInteger(repo.owner?.id) &&
+      installation.account?.id === repo.owner.id &&
+      installation.repository_selection === "selected" &&
+      installation.permissions?.contents === "write" &&
+      installation.permissions?.metadata === "read" &&
+      Object.entries(installation.permissions).every(
+        ([key, value]) =>
+          (key === "contents" && value === "write") || (key === "metadata" && value === "read"),
+      ),
+  )
+  if (!own) {
+    throw new OAuthError(403, "비공개 GitHub App의 설치 범위를 확인하세요.", "installation")
+  }
+  const scoped = await api("/user/installations/" + own.id + "/repositories?per_page=2")
+  if (
+    scoped.total_count !== 1 ||
+    scoped.repositories?.length !== 1 ||
+    scoped.repositories[0].id !== target.id
+  ) {
+    throw new OAuthError(403, "비공개 저장소만 GitHub App에 연결하세요.", "installation")
   }
 }
 
@@ -257,7 +354,8 @@ async function exchangeCode(fields, request) {
 }
 
 export async function oauthCallback(req, url, config, now, request) {
-  const prior = unseal(req, config, oauthCookie, now)
+  const name = config.privateTarget ? privateOAuthCookie : oauthCookie
+  const prior = unseal(req, config, name, now)
   const code = url.searchParams.get("code")
   if (!prior || !equals(prior.state, url.searchParams.get("state"))) {
     throw new OAuthError(403, "GitHub 로그인 요청을 다시 시작하세요.", "restart")
@@ -275,7 +373,7 @@ export async function oauthCallback(req, url, config, now, request) {
     code,
     code_verifier: prior.verifier,
     redirect_uri: callbackUrl(config),
-    repository_id: String(repositoryId),
+    repository_id: String(config.privateTarget?.id ?? repositoryId),
   })
   const result = await exchangeCode(fields, request)
   if (
@@ -290,26 +388,32 @@ export async function oauthCallback(req, url, config, now, request) {
   const user = await api("/user")
   if (!config.adminIds.has(String(user.id)))
     throw new OAuthError(403, "허용된 GitHub 관리자만 로그인할 수 있습니다.", "account")
-  await assertRepositoryAccess(api, config.target)
-  const age = Math.min(sessionSeconds, result.expires_in)
-  const value = seal(config, sessionCookie, {
+  await assertRepositoryAccess(api, config)
+  const parentAge = config.privateTarget ? Math.floor((config.parentUntil - now) / 1000) : Infinity
+  const age = Math.min(sessionSeconds, result.expires_in, parentAge)
+  if (age <= 0) throw new OAuthError(403, "관리자 세션을 다시 확인하세요.", "restart")
+  const sessionName = config.privateTarget ? privateSessionCookie : sessionCookie
+  const value = seal(config, sessionName, {
     id: user.id,
     login: String(user.login).slice(0, 80),
     token: result.access_token,
     until: now + age * 1000,
   })
-  return cookie(sessionCookie, value, age)
+  return cookie(sessionName, value, age)
 }
 
 export function authorizedSession(req, config, now) {
-  const session = unseal(req, config, sessionCookie, now)
-  return session && config.adminIds.has(String(session.id)) ? session : null
+  const name = config.privateTarget ? privateSessionCookie : sessionCookie
+  const session = unseal(req, config, name, now)
+  if (!session || !config.adminIds.has(String(session.id))) return null
+  if (config.privateTarget && !(session.until <= config.parentUntil)) return null
+  return session
 }
 
 export async function verifyWriter(api, session, config) {
   const user = await api("/user")
   if (user.id !== session.id) throw new CmsError(403, "관리자 계정을 다시 확인하세요.")
-  await assertRepositoryAccess(api, config.target)
+  await assertRepositoryAccess(api, config)
 }
 
 export async function revoke(session, config, request) {
