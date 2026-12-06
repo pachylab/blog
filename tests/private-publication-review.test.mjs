@@ -34,7 +34,10 @@ test("review refuses altered, missing, duplicate or unexpected attachments", asy
     [[{ ...asset, size: asset.size + 1 }], [attachment]],
     [[{ ...asset, sha256: "0".repeat(64) }], [attachment]],
     [[{ ...asset, path: asset.path.replace(".gif", ".svg") }], [attachment]],
-    [[asset, asset], [attachment, attachment]],
+    [
+      [asset, asset],
+      [attachment, attachment],
+    ],
   ]) {
     await assert.rejects(reviewImages({ assets }, attachments))
   }
