@@ -47,7 +47,9 @@ function validAsset(path, prefix) {
     path
       .slice(prefix.length)
       .split("/")
-      .every((part) => part && part !== "." && part !== ".." && !/[\\\u0000-\u001f\u007f]/.test(part))
+      .every(
+        (part) => part && part !== "." && part !== ".." && !/[\\\u0000-\u001f\u007f]/.test(part),
+      )
   )
 }
 
@@ -84,7 +86,13 @@ export async function capturePublicArchive(store, state, path, revision) {
     const { bytes } = await store.readBlobBytes(entry)
     if (!Buffer.isBuffer(bytes) || bytes.length !== entry.size || gitHash(bytes) !== entry.sha)
       invalid()
-    files.push({ path: entry.path, bytes, sha: entry.sha, sha256: digest(bytes), size: bytes.length })
+    files.push({
+      path: entry.path,
+      bytes,
+      sha: entry.sha,
+      sha256: digest(bytes),
+      size: bytes.length,
+    })
   }
   return { source, files }
 }
@@ -93,7 +101,8 @@ function archiveFiles(archive) {
   const source = identity(archive.source)
   const root = rootFor(source)
   const prefix = ownedPrefix(source.path)
-  if (!Array.isArray(archive.files) || !archive.files.length || archive.files.length > 201) invalid()
+  if (!Array.isArray(archive.files) || !archive.files.length || archive.files.length > 201)
+    invalid()
   const paths = new Set()
   let total = 0
   const manifest = []
@@ -147,7 +156,10 @@ async function verify(store, state, root, intended) {
     const { bytes } = await store.readBlobBytes(entry)
     if (!Buffer.isBuffer(bytes) || !bytes.equals(expected)) invalid()
   }
-  return { archiveId: root.split("/").at(-1), archiveRevision: safeSha(state.entries.get(root).sha) }
+  return {
+    archiveId: root.split("/").at(-1),
+    archiveRevision: safeSha(state.entries.get(root).sha),
+  }
 }
 
 // The caller must supply the independently authenticated private Git store.
