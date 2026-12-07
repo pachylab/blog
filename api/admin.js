@@ -22,6 +22,7 @@ import { hiddenNoteRoutes } from "../tools/web/private-notes.mjs"
 import { createPrivateGitStore } from "../tools/web/private-store.mjs"
 import { privateDraftService } from "../tools/web/private-drafts.mjs"
 import { privatePublication } from "../tools/web/private-publication.mjs"
+import { privateWithdrawal, withdrawnRoutes } from "../tools/web/private-withdrawal.mjs"
 import {
   authorizedSession,
   cookie,
@@ -164,6 +165,36 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         const drafts = privateDraftService(store)
         if (
           req.method === "POST" &&
+          ["private-prepare-withdrawal", "private-withdraw"].includes(action)
+        ) {
+          const input = await json(req)
+          const publicApi = github(session.token, request)
+          await verifyWriter(publicApi, session, config)
+          const binding = createHash("sha256")
+            .update(JSON.stringify([privateConfig.parentBinding, privateSession.token]))
+            .digest("hex")
+          const conversion = privateWithdrawal({
+            publicApi,
+            privateStore: store,
+            drafts,
+            key: privateConfig.key,
+            actor: privateSession.id,
+            binding,
+            now,
+          })
+          const selection = { path: input.path, revision: input.revision }
+          const result =
+            action === "private-prepare-withdrawal"
+              ? await conversion.prepare(selection)
+              : await conversion.withdraw({
+                  ...selection,
+                  approval: input.approval,
+                  confirmWithdrawal: input.confirmWithdrawal,
+                })
+          return respond(res, 200, result)
+        }
+        if (
+          req.method === "POST" &&
           ["private-prepare-publication", "private-publish"].includes(action)
         ) {
           const input = await json(req)
@@ -221,18 +252,22 @@ export function createAdmin({ env = process.env, request = fetch, now = Date.now
         )
       }
       if (req.method === "GET" && action === "status") {
+        const input = Object.fromEntries(url.searchParams)
         return respond(
           res,
           200,
           await publication(
             api,
-            Object.fromEntries(url.searchParams),
+            input,
             target.mode === "preview" ? { ...target, blogOrigin: config.origin } : target,
             request,
-            async (path) =>
-              target.mode === "production" && url.searchParams.get("intent") === "unpublish"
-                ? hiddenNoteRoutes(api, path, url.searchParams.get("revision"))
-                : (await openNote(api, path, target)).route,
+            async (path) => {
+              if (target.mode === "production" && input.intent === "withdraw")
+                return withdrawnRoutes(api, input)
+              if (target.mode === "production" && input.intent === "unpublish")
+                return hiddenNoteRoutes(api, path, input.revision)
+              return (await openNote(api, path, target)).route
+            },
           ),
         )
       }
