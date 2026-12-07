@@ -295,8 +295,13 @@ export function startEditor(api, { demo = false } = {}) {
     const withdraw = field("private-withdraw-review")
     if (!withdraw) return
     withdraw.hidden =
-      demo || !production || isPrivate() || !currentPath || !revision ||
-      openedNote?.editable === false || currentPath.endsWith("/index.md") ||
+      demo ||
+      !production ||
+      isPrivate() ||
+      !currentPath ||
+      !revision ||
+      openedNote?.editable === false ||
+      currentPath.endsWith("/index.md") ||
       currentPath === "content/about.md"
     withdraw.disabled = !privateReady || dirty || Boolean(pendingReview)
     withdraw.title = dirty ? "저장하지 않은 공개 글의 변경 사항을 먼저 정리하세요." : ""
