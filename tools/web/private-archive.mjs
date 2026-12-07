@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto"
 import { CmsError, safeSha } from "./cms-error.mjs"
+import { visit } from "unist-util-visit"
+import { readContentMarkdown } from "../content/frontmatter.mjs"
+import { parser } from "./markdown.mjs"
 import { validNote } from "./content.mjs"
 import { assertTreeParents, isRegularFile } from "./git-content-store.mjs"
 
@@ -191,4 +194,81 @@ export async function verifyPublicArchive(store, archive, receipt) {
   )
     invalid()
   return actual
+}
+
+const imageFile = /\.(png|jpe?g|gif|webp)$/i
+
+// Convert the archived public Markdown into an editable private draft. Image
+// references are rewritten by AST source offsets, never by broad string replace.
+export function archivedNoteToPrivateDraft(archive, privateId, now = Date.now()) {
+  const source = identity(archive.source)
+  if (
+    typeof privateId !== "string" ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(privateId) ||
+    !Number.isSafeInteger(now)
+  )
+    invalid()
+  const original = archive.files.find((file) => file.path === source.path)
+  if (!original || original.sha !== source.revision || gitHash(original.bytes) !== original.sha)
+    invalid()
+  const { data, content: body } = readContentMarkdown(original.bytes)
+  const prefix = ownedPrefix(source.path)
+  const media = archive.files.filter((file) => file.path !== source.path)
+  const mapping = new Map()
+  const images = []
+  for (const file of media) {
+    if (!validAsset(file.path, prefix) || !imageFile.test(file.path)) invalid()
+    const bytes = file.bytes
+    const ext = file.path.split(".").at(-1).toLowerCase().replace("jpeg", "jpg")
+    const sha256 = digest(bytes)
+    const name = sha256.slice(0, 32) + "." + ext
+    const relative = "./media/" + name
+    if (mapping.has(file.path) || images.some((image) => image.name === name)) invalid()
+    mapping.set(file.path, relative)
+    images.push({ name, relative, bytes: bytes.toString("base64") })
+  }
+  const tree = parser.parse(body)
+  const edits = []
+  visit(tree, (node) => {
+    if (node.type !== "image" && node.type !== "definition") return
+    if (typeof node.url !== "string") return
+    let decoded
+    try {
+      decoded = decodeURIComponent(node.url.split(/[?#]/, 1)[0])
+    } catch {
+      invalid()
+    }
+    if (!decoded.includes("/media/")) return
+    const absolute = decoded.startsWith("/")
+      ? decoded.replace(/^\//, "")
+      : (source.path.slice(0, source.path.lastIndexOf("/") + 1) + decoded).replace(/^\.\//, "")
+    const asset = mapping.get(absolute)
+    if (!asset || !Number.isInteger(node.position?.start?.offset)) invalid()
+    const sourceText = body.slice(node.position.start.offset, node.position.end.offset)
+    const offset = sourceText.indexOf(node.url)
+    if (offset < 0 || sourceText.indexOf(node.url, offset + node.url.length) !== -1) invalid()
+    edits.push({ start: node.position.start.offset + offset, end: node.position.start.offset + offset + node.url.length, url: asset })
+  })
+  const markdown = body
+  let converted = markdown
+  for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    converted = converted.slice(0, edit.start) + edit.url + converted.slice(edit.end)
+  }
+  const reserved = new Set(["title", "tags", "draft", "category", "subcategory", "slug", "visibility"])
+  const metadata = Object.fromEntries(Object.entries(data).filter(([key]) => !reserved.has(key)))
+  return {
+    privateId,
+    visibility: "private",
+    title: data.title,
+    category: "",
+    subcategory: "",
+    slug: "",
+    tags: Array.isArray(data.tags) ? data.tags : [],
+    metadata,
+    markdown: converted,
+    images: images.map((image) => image.bytes),
+    privateRevision: null,
+    archivedFrom: source,
+    archivedAt: now,
+  }
 }
