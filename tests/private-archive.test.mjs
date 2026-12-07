@@ -112,7 +112,10 @@ async function fixture() {
 test("archive preserves exact Markdown and owned nested media bytes", async () => {
   const f = await fixture()
   const archive = await f.capture()
-  assert.deepEqual(archive.files.map((file) => file.path), [path, media])
+  assert.deepEqual(
+    archive.files.map((file) => file.path),
+    [path, media],
+  )
   assert.deepEqual(archive.files[0].bytes, body)
   assert.deepEqual(archive.files[1].bytes, asset)
   const receipt = await savePublicArchive(f.destination.store, archive)
@@ -146,10 +149,9 @@ test("repeated backup verifies existing bytes without creating new Git objects",
 
 test("capture rejects changed public revisions and nonregular owned files", async () => {
   const f = await fixture()
-  await assert.rejects(
-    capturePublicArchive(f.source.store, f.state, path, "a".repeat(40)),
-    { status: 409 },
-  )
+  await assert.rejects(capturePublicArchive(f.source.store, f.state, path, "a".repeat(40)), {
+    status: 409,
+  })
   f.source.put(media, asset, "120000")
   const state = await f.source.store.snapshot()
   await assert.rejects(capturePublicArchive(f.source.store, state, path, blobHash(body)), {
