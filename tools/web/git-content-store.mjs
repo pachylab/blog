@@ -30,12 +30,16 @@ export function createGitContentStore(api, target, root = gitRoot) {
   async function snapshotAt(revision) {
     const head = safeSha(revision)
     const commit = await api(root + "/git/commits/" + head)
-    const tree = safeSha(commit.tree?.sha)
+    return { head, ...(await snapshotTree(commit.tree?.sha)) }
+  }
+
+  async function snapshotTree(revision) {
+    const tree = safeSha(revision)
     const { tree: entries, truncated } = await api(root + "/git/trees/" + tree + "?recursive=1")
     if (truncated || !Array.isArray(entries)) {
       throw new CmsError(503, "저장소 목록 전체를 읽을 수 없습니다.")
     }
-    return { head, tree, entries: new Map(entries.map((entry) => [entry.path, entry])) }
+    return { tree, entries: new Map(entries.map((entry) => [entry.path, entry])) }
   }
 
   async function readBlobBytes(entry) {
@@ -64,10 +68,11 @@ export function createGitContentStore(api, target, root = gitRoot) {
     }
   }
 
-  async function commit({ head, tree }, files, message, { automatic = false } = {}) {
+  async function commit({ head, tree }, files, message, { automatic = false, validateTree } = {}) {
     const newTree = safeSha(
       (await api(root + "/git/trees", "POST", { base_tree: tree, tree: files })).sha,
     )
+    if (validateTree) await validateTree(await snapshotTree(newTree))
     const change = { message, tree: newTree, parents: [head] }
     if (target.mode === "production") return requestReview(api, target, change, { automatic })
 
