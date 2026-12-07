@@ -5,6 +5,7 @@ import {
   capturePublicArchive,
   savePublicArchive,
   verifyPublicArchive,
+  archivedNoteToPrivateDraft,
 } from "../tools/web/private-archive.mjs"
 
 const hash = (bytes) => createHash("sha1").update(bytes).digest("hex")
@@ -224,4 +225,38 @@ test("read-back verification fails closed even when private commit succeeded", a
   await assert.rejects(savePublicArchive(f.destination.store, archive), { status: 422 })
   assert.equal(f.destination.commits(), 1)
   assert.equal(f.source.commits(), 0)
+})
+
+test("archived public Markdown becomes an independent private draft without changing body bytes", async () => {
+  const f = await fixture()
+  const archive = await f.capture()
+  const id = "12345678-1234-4234-8234-123456789abc"
+  const draft = archivedNoteToPrivateDraft(archive, id, 123)
+  assert.equal(draft.privateId, id)
+  assert.equal(draft.visibility, "private")
+  assert.equal(draft.title, "Example")
+  assert.equal(draft.category, "")
+  assert.equal(draft.slug, "")
+  assert.equal(draft.markdown, "\\r\\nOriginal\\r\\n")
+  assert.deepEqual(draft.images, [])
+  assert.deepEqual(draft.archivedFrom, archive.source)
+  assert.equal(draft.archivedAt, 123)
+})
+
+test("private conversion rejects invalid identity, changed original and non-image media", async () => {
+  const f = await fixture()
+  const archive = await f.capture()
+  assert.throws(() => archivedNoteToPrivateDraft(archive, "../bad"), { status: 422 })
+  const altered = structuredClone(archive)
+  altered.files[0].bytes = Buffer.from("tampered")
+  assert.throws(
+    () => archivedNoteToPrivateDraft(altered, "12345678-1234-4234-8234-123456789abc"),
+    { status: 422 },
+  )
+  const unsupported = structuredClone(archive)
+  unsupported.files[1].path = unsupported.files[1].path.replace(".bin", ".svg")
+  assert.throws(
+    () => archivedNoteToPrivateDraft(unsupported, "12345678-1234-4234-8234-123456789abc"),
+    { status: 422 },
+  )
 })
