@@ -227,36 +227,70 @@ test("read-back verification fails closed even when private commit succeeded", a
   assert.equal(f.source.commits(), 0)
 })
 
-test("archived public Markdown becomes an independent private draft without changing body bytes", async () => {
+const draftId = "12345678-1234-4234-8234-123456789abc"
+const gif = Buffer.from([
+  71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255, 44, 0, 0, 0, 0, 1, 0, 1, 0,
+  0, 2, 2, 68, 1, 0, 59,
+])
+
+test("archived Markdown keeps body bytes and excludes public identifiers and unused media", async () => {
   const f = await fixture()
   const archive = await f.capture()
-  const id = "12345678-1234-4234-8234-123456789abc"
-  const draft = archivedNoteToPrivateDraft(archive, id, 123)
-  assert.equal(draft.privateId, id)
+  const draft = archivedNoteToPrivateDraft(archive, draftId, 123)
+  assert.equal(draft.privateId, draftId)
   assert.equal(draft.visibility, "private")
   assert.equal(draft.title, "Example")
   assert.equal(draft.category, "")
   assert.equal(draft.slug, "")
-  assert.equal(draft.markdown, "\\r\\nOriginal\\r\\n")
+  assert.equal(draft.markdown, "\r\nOriginal\r\n")
   assert.deepEqual(draft.images, [])
   assert.deepEqual(draft.archivedFrom, archive.source)
   assert.equal(draft.archivedAt, 123)
+  assert.equal(archive.files.length, 2)
 })
 
-test("private conversion rejects invalid identity, changed original and non-image media", async () => {
+test("conversion rewrites relative and reference image destinations without changing code", async () => {
+  const f = await fixture()
+  const image = "content/physical-ai/media/example/nested/legacy.gif"
+  const local = "./media/example/nested/legacy.gif"
+  const raw = Buffer.from(
+    "---\ntitle: Example\ncontentId: old-id\ncategoryId: physical-ai\n---\n" +
+      "![inline](" + local + ")\n\n![reference][image]\n\n[image]: " + local +
+      "\n\n~~~md\n![example](" + local + ")\n~~~\n",
+  )
+  f.source.put(path, raw)
+  f.source.put(image, gif)
+  const state = await f.source.store.snapshot()
+  const archive = await capturePublicArchive(f.source.store, state, path, blobHash(raw))
+  const draft = archivedNoteToPrivateDraft(archive, draftId, 123)
+  const name = createHash("sha256").update(gif).digest("hex").slice(0, 32) + ".gif"
+  assert.ok(draft.markdown.includes("![inline](./media/" + name + ")"))
+  assert.ok(draft.markdown.includes("[image]: ./media/" + name))
+  assert.ok(draft.markdown.includes("![example](" + local + ")"))
+  assert.deepEqual(draft.images, [gif.toString("base64")])
+  assert.deepEqual(draft.metadata, {})
+  assert.equal(archive.files.length, 3)
+})
+
+test("conversion rejects invalid identity and tampered bytes", async () => {
   const f = await fixture()
   const archive = await f.capture()
   assert.throws(() => archivedNoteToPrivateDraft(archive, "../bad"), { status: 422 })
-  const altered = structuredClone(archive)
-  altered.files[0].bytes = Buffer.from("tampered")
-  assert.throws(
-    () => archivedNoteToPrivateDraft(altered, "12345678-1234-4234-8234-123456789abc"),
-    { status: 422 },
-  )
-  const unsupported = structuredClone(archive)
-  unsupported.files[1].path = unsupported.files[1].path.replace(".bin", ".svg")
-  assert.throws(
-    () => archivedNoteToPrivateDraft(unsupported, "12345678-1234-4234-8234-123456789abc"),
-    { status: 422 },
-  )
+  archive.files[0].bytes = Buffer.from("tampered")
+  assert.throws(() => archivedNoteToPrivateDraft(archive, draftId), { status: 422 })
+})
+
+test("conversion refuses referenced unsupported, missing or remote images", async () => {
+  const f = await fixture()
+  for (const url of [
+    "./media/example/nested/original.bin",
+    "./media/example/missing.gif",
+    "https://example.invalid/image.gif",
+  ]) {
+    const raw = Buffer.from("---\ntitle: Example\n---\n![image](" + url + ")\n")
+    f.source.put(path, raw)
+    const state = await f.source.store.snapshot()
+    const archive = await capturePublicArchive(f.source.store, state, path, blobHash(raw))
+    assert.throws(() => archivedNoteToPrivateDraft(archive, draftId), { status: 422 })
+  }
 })
