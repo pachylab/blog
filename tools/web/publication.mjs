@@ -25,7 +25,41 @@ async function servedPage(origin, path, sha, request, resolveRoute) {
   }
 }
 
-export async function verifyUnpublished(target, sha, routes, request = fetch) {
+function indexKey(value) {
+  return decodeURIComponent(value)
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/^blog\//, "")
+    .replace(/\.(?:md|html)$/, "")
+    .replace(/\/index$/, "")
+}
+
+async function missingFromIndexes(origin, routes, request, options) {
+  const keys = new Set(routes.map(indexKey))
+  const resources = ["/blog/static/contentIndex.json", "/blog/sitemap.xml", "/blog/index.xml"]
+  const responses = await Promise.all(resources.map((path) => request(origin + path, options)))
+  if (responses.some((response) => !response.ok)) return false
+  const [index, sitemap, feed] = await Promise.all([
+    responses[0].json(),
+    responses[1].text(),
+    responses[2].text(),
+  ])
+  if (!index || typeof index !== "object" || Array.isArray(index)) return false
+  if (!sitemap.includes("<urlset") || !feed.includes("<rss")) return false
+  for (const [slug, item] of Object.entries(index)) {
+    if (keys.has(indexKey(slug))) return false
+    if ((item.links ?? []).some((link) => keys.has(indexKey(link)))) return false
+  }
+  for (const xml of [sitemap, feed]) {
+    for (const match of xml.matchAll(/<(?:loc|link|guid)>(https?:[^<]+)<\/(?:loc|link|guid)>/g)) {
+      if (keys.has(indexKey(new URL(match[1].replaceAll("&amp;", "&")).pathname))) return false
+    }
+  }
+  return true
+}
+
+export async function verifyUnpublished(target, sha, routes, request = fetch, indexes = false) {
   if (
     !Array.isArray(routes) ||
     !routes.length ||
@@ -51,7 +85,8 @@ export async function verifyUnpublished(target, sha, routes, request = fetch) {
             return request(url.href, { ...options, method: "HEAD" })
           }),
         )
-        return pages.every((page) => [404, 410].includes(page.status))
+        if (!pages.every((page) => [404, 410].includes(page.status))) return false
+        return !indexes || (await missingFromIndexes(origin, routes, request, options))
       }),
     )
     return verified.every(Boolean)
@@ -98,7 +133,7 @@ async function productionState(api, target, run, sha, path, request, resolveRout
     if (pages?.conclusion && pages.conclusion !== "success") return { state: "deploymentFailed" }
     if (pages?.conclusion !== "success") return { state: "deploying" }
     const routes = await resolveRoute(path)
-    const hidden = await verifyUnpublished(target, sha, routes, request)
+    const hidden = await verifyUnpublished(target, sha, routes, request, withdrawing === "withdraw")
     return { state: hidden ? "unpublished" : await pendingState(api, target, sha, "deploying") }
   }
   return (
@@ -212,10 +247,15 @@ async function previewState(api, target, run, sha, path, request, resolveRoute) 
 
 export async function publication(api, input, target, request = fetch, resolveRoute = postUrl) {
   const { path } = input
-  const withdrawing = target.mode === "production" && input.intent === "unpublish"
+  const withdrawing =
+    target.mode === "production" && ["unpublish", "withdraw"].includes(input.intent)
+      ? input.intent
+      : false
   let sha = safeSha(input.sha)
   if (!validNote(path)) throw new CmsError(400, "게시글 주소를 확인하세요.")
   const result = {}
+  if (withdrawing === "withdraw" && !input.review)
+    throw new CmsError(400, "삭제 검토 요청을 확인하세요.")
   if (target.mode === "production" && input.review) {
     const review = await reviewStatus(api, target, input.review, input.reviewRef)
     if (review.state === "autoMergePending") {
@@ -246,6 +286,8 @@ export async function publication(api, input, target, request = fetch, resolveRo
       }
     }
     if (review.state) return review
+    if (withdrawing === "withdraw" && review.headSha !== sha)
+      throw new CmsError(409, "삭제 검토 요청의 버전이 달라졌습니다.")
     sha = review.sha
     result.review = review.review
     result.reviewHeadSha = review.headSha
