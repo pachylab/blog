@@ -185,11 +185,21 @@ function fixture() {
       put(publicFiles, shared, Buffer.from("---\ntitle: Other\n---\n" + link))
       updatePublic()
     },
-    advance: () => { time += 300_000 },
-    disableRules: () => { rules = [] },
-    corrupt: () => { corrupt = true },
-    badTree: () => { badTree = true },
-    merge: () => { publicHead = review.head.sha },
+    advance: () => {
+      time += 300_000
+    },
+    disableRules: () => {
+      rules = []
+    },
+    corrupt: () => {
+      corrupt = true
+    },
+    badTree: () => {
+      badTree = true
+    },
+    merge: () => {
+      publicHead = review.head.sha
+    },
   }
 }
 
@@ -197,7 +207,10 @@ test("withdrawal backs up and verifies the draft before creating an exact manual
   const f = fixture()
   const plan = await f.service.prepare(f.input)
   assert.deepEqual(f.events, [])
-  assert.deepEqual(plan.files.map((file) => file.path), [source, image])
+  assert.deepEqual(
+    plan.files.map((file) => file.path),
+    [source, image],
+  )
   const result = await f.service.withdraw(f.approve(plan))
   assert.equal(result.autoMerge, "manual")
   assert.equal(result.review, 11)
@@ -215,7 +228,10 @@ test("withdrawal backs up and verifies the draft before creating an exact manual
   assert.ok(routes.includes("/blog/physical-ai/example"))
   assert.ok(routes.includes("/blog/previous-example"))
   assert.ok(routes.includes("/blog/physical-ai/media/example/photo.gif"))
-  assert.equal(f.writes().some((event) => event.includes("PATCH")), false)
+  assert.equal(
+    f.writes().some((event) => event.includes("PATCH")),
+    false,
+  )
 })
 
 test("withdrawal blocks shared image references and incoming document links", async () => {
