@@ -299,11 +299,7 @@ function conservativeKeys(value) {
     .replace(/^\/+/, "")
     .replace(/\.(?:md|html)$/, "")
     .replace(/\/$/, "")
-  return [
-    normal,
-    normal.replace(/^(?:blog|content)\//, ""),
-    posix.basename(normal),
-  ]
+  return [normal, normal.replace(/^(?:blog|content)\//, ""), posix.basename(normal)]
 }
 
 export async function inspectIncomingLinks(
@@ -339,9 +335,7 @@ export async function inspectIncomingLinks(
       "/",
   )
   const strict = protectedPaths.length > 0
-  const targets = new Set(
-    [...protectedPaths, ...protectedRoutes].flatMap(conservativeKeys),
-  )
+  const targets = new Set([...protectedPaths, ...protectedRoutes].flatMap(conservativeKeys))
   const candidates = strict
     ? [...state.entries.values()].filter((entry) => {
         const source = sourceForFile(state.registry, entry.path)
