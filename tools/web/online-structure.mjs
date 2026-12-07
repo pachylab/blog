@@ -285,7 +285,7 @@ function incomingLinkTargets(content) {
   return targets
 }
 
-async function noIncomingLinks(store, state, path, route, aliases) {
+export async function inspectIncomingLinks(store, state, path, route, aliases, report) {
   const knownRoutes = [route, ...aliases].map(linkKey)
   const fileKeys = [
     path,
@@ -328,25 +328,26 @@ async function noIncomingLinks(store, state, path, route, aliases) {
         relativePaths.some((candidate) => candidate.startsWith(ownedPhysical)) ||
         (localRoute && ownedMounted.some((prefix) => localRoute.startsWith(prefix)))
       ) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글의 첨부를 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "media", path: other.path, link })
       }
       if ((isLocalPath && fileKeys.includes(reference)) || relativePaths.includes(linkKey(path))) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "note", path: other.path, link })
       }
       if (localRoute && knownRoutes.includes(localRoute)) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "note", path: other.path, link })
       }
     }
   }
+}
+
+async function noIncomingLinks(store, state, path, route, aliases) {
+  await inspectIncomingLinks(store, state, path, route, aliases, (conflict) => {
+    const subject = conflict.kind === "media" ? "이 글의 첨부를" : "이 글을"
+    throw new CmsError(
+      409,
+      "다른 문서에서 " + subject + " 참조하고 있어 삭제할 수 없습니다. " + conflict.path,
+    )
+  })
 }
 
 export async function changeDocument(api, input, target, operation) {
