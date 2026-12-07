@@ -32,8 +32,14 @@ const equal = (a, b) =>
 
 function candidateId(key, archive) {
   const value = createHmac("sha256", key)
-    .update(JSON.stringify(["withdrawal-draft-v1", archive.source.path, archive.source.revision,
-      archive.files.map(({ path, sha256 }) => [path, sha256])]))
+    .update(
+      JSON.stringify([
+        "withdrawal-draft-v1",
+        archive.source.path,
+        archive.source.revision,
+        archive.files.map(({ path, sha256 }) => [path, sha256]),
+      ]),
+    )
     .digest("hex")
   return [
     value.slice(0, 8),
@@ -50,11 +56,11 @@ function mediaRoute(registry, path, data, asset) {
     posix.dirname(publicationPath(registry, path, data)),
     posix.relative(directory, asset),
   )
-  const parts = projected.split("/").map((part) =>
-    encodeURIComponent(
-      part.replace(/\s/g, "-").replace(/&/g, "-and-").replace(/%/g, "-percent"),
-    ),
-  )
+  const parts = projected
+    .split("/")
+    .map((part) =>
+      encodeURIComponent(part.replace(/\s/g, "-").replace(/&/g, "-and-").replace(/%/g, "-percent")),
+    )
   return "/blog/" + parts.join("/")
 }
 
@@ -108,12 +114,22 @@ export async function planWithdrawal(store, state, input, key, issued) {
   requireWritableSource(state.registry, input.path)
   const { route, aliases, routes } = publicRoutes(state.registry, archive)
   const conflicts = []
-  await inspectIncomingLinks(store, state, input.path, route, aliases, (item) => {
-    conflicts.push(item)
-  }, archive.files.map((file) => file.path))
+  await inspectIncomingLinks(
+    store,
+    state,
+    input.path,
+    route,
+    aliases,
+    (item) => {
+      conflicts.push(item)
+    },
+    archive.files.map((file) => file.path),
+  )
   if (conflicts.length)
-    fail("다른 문서가 이 글 또는 첨부파일을 참조합니다. 먼저 참조를 정리하세요: " +
-      [...new Set(conflicts.map((item) => item.path))].slice(0, 5).join(", "))
+    fail(
+      "다른 문서가 이 글 또는 첨부파일을 참조합니다. 먼저 참조를 정리하세요: " +
+        [...new Set(conflicts.map((item) => item.path))].slice(0, 5).join(", "),
+    )
   const privateId = candidateId(key, archive)
   const candidate = archivedNoteToPrivateDraft(archive, privateId, issued)
   const files = archive.files.map(({ path, sha, sha256, size }) => ({ path, sha, sha256, size }))
@@ -137,12 +153,22 @@ function signature(key, actor, binding, issued, hash) {
 
 // Public and private stores are separate server-side capabilities. No browser
 // payload can supply raw files, a deletion path list, a private Git SHA or a repo.
-export function privateWithdrawal({ publicApi, privateStore, drafts, key, actor, binding,
-  now = Date.now }) {
+export function privateWithdrawal({
+  publicApi,
+  privateStore,
+  drafts,
+  key,
+  actor,
+  binding,
+  now = Date.now,
+}) {
   if (
-    !Buffer.isBuffer(key) || key.length !== 32 ||
-    !Number.isSafeInteger(actor) || actor <= 0 ||
-    typeof binding !== "string" || !/^[a-f0-9]{64}$/.test(binding)
+    !Buffer.isBuffer(key) ||
+    key.length !== 32 ||
+    !Number.isSafeInteger(actor) ||
+    actor <= 0 ||
+    typeof binding !== "string" ||
+    !/^[a-f0-9]{64}$/.test(binding)
   )
     throw new CmsError(403, "비공개 전환 승인 설정을 확인하세요.")
   const readOnly = (path, method = "GET", data) => {
@@ -170,13 +196,16 @@ export function privateWithdrawal({ publicApi, privateStore, drafts, key, actor,
   async function withdraw(input) {
     if (input.confirmWithdrawal !== true)
       throw new CmsError(400, "공개 원문 삭제를 명시적으로 승인하세요.")
-    const match = typeof input.approval === "string" &&
+    const match =
+      typeof input.approval === "string" &&
       /^([1-9][0-9]{0,15})\.([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(input.approval)
     if (!match) stale()
     const issued = Number(match[1])
     const hash = match[2]
     if (
-      !Number.isSafeInteger(issued) || issued > now() || now() >= issued + ttl ||
+      !Number.isSafeInteger(issued) ||
+      issued > now() ||
+      now() >= issued + ttl ||
       !equal(match[3], signature(key, actor, binding, issued, hash))
     )
       stale()
@@ -203,13 +232,21 @@ export function privateWithdrawal({ publicApi, privateStore, drafts, key, actor,
       commit.parents?.length !== 1 ||
       commit.parents[0].sha !== state.head ||
       commit.message !== "Withdraw " + plan.source.path ||
-      result.reviewRef !== "codex/publish/" + reviewKey({
-        message: commit.message, tree: commit.tree?.sha, parents: [state.head],
-      })
+      result.reviewRef !==
+        "codex/publish/" +
+          reviewKey({
+            message: commit.message,
+            tree: commit.tree?.sha,
+            parents: [state.head],
+          })
     )
       fail("삭제 검토 요청의 커밋을 확인하세요.")
     const after = await store.snapshotAt(result.sha)
-    assertDeletion(state, after, plan.files.map(({ path }) => path))
+    assertDeletion(
+      state,
+      after,
+      plan.files.map(({ path }) => path),
+    )
     return {
       ...result,
       path: plan.source.path,
@@ -232,7 +269,8 @@ function assertDeletion(before, after, paths) {
   const original = [...before.entries.values()].filter((entry) => entry.type !== "tree")
   const remaining = [...after.entries.values()].filter((entry) => entry.type !== "tree")
   if (
-    !paths.length || remaining.length !== original.length - deleted.size ||
+    !paths.length ||
+    remaining.length !== original.length - deleted.size ||
     original.some((entry) => {
       const live = after.entries.get(entry.path)
       return deleted.has(entry.path)
@@ -251,9 +289,13 @@ export async function withdrawnRoutes(api, input) {
   if (
     commit.parents?.length !== 1 ||
     commit.message !== "Withdraw " + input.path ||
-    input.reviewRef !== "codex/publish/" + reviewKey({
-      message: commit.message, tree: commit.tree?.sha, parents: [commit.parents[0].sha],
-    })
+    input.reviewRef !==
+      "codex/publish/" +
+        reviewKey({
+          message: commit.message,
+          tree: commit.tree?.sha,
+          parents: [commit.parents[0].sha],
+        })
   )
     stale()
   const before = await readRegistry({
