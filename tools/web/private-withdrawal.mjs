@@ -15,6 +15,7 @@ import {
 import { createGitContentStore } from "./git-content-store.mjs"
 import { readRegistry } from "./registry-state.mjs"
 import { reviewKey } from "./auto-publish-scope.mjs"
+import { protectedPublication } from "./auto-publish.mjs"
 import { gitRoot, productionTarget } from "./targets.mjs"
 
 const ttl = 300_000
@@ -112,6 +113,8 @@ async function ensureDraft(drafts, candidate, now) {
 export async function planWithdrawal(store, state, input, key, issued) {
   const archive = await capturePublicArchive(store, state, input.path, input.revision)
   requireWritableSource(state.registry, input.path)
+  if (archive.files.some((file) => file.path !== input.path && !imageExtension.test(file.path)))
+    fail("지원하지 않는 전용 파일이 있습니다. 먼저 별도 보관 및 참조를 정리하세요.")
   const { route, aliases, routes } = publicRoutes(state.registry, archive)
   const conflicts = []
   await inspectIncomingLinks(
@@ -124,6 +127,7 @@ export async function planWithdrawal(store, state, input, key, issued) {
       conflicts.push(item)
     },
     archive.files.map((file) => file.path),
+    routes,
   )
   if (conflicts.length)
     fail(
@@ -179,11 +183,13 @@ export function privateWithdrawal({
   async function build(input, issued) {
     const store = createGitContentStore(readOnly, productionTarget)
     await store.ensureWritable()
+    await requireStrictRules(readOnly)
     const state = await readRegistry(store)
     return { state, ...(await planWithdrawal(store, state, input, key, issued)) }
   }
   async function prepare(input) {
     const issued = now()
+    if (!Number.isSafeInteger(issued) || issued <= 0) stale()
     const { plan } = await build(input, issued)
     const hash = digest(JSON.stringify(plan))
     return {
@@ -222,11 +228,14 @@ export function privateWithdrawal({
       stale()
     const store = createGitContentStore(publicApi, productionTarget)
     await store.ensureWritable()
+    await requireStrictRules(readOnly)
     const live = await store.snapshot()
     if (live.head !== state.head || now() >= issued + ttl) stale()
     const files = plan.files.map(({ path }) => ({ path, mode: "100644", type: "blob", sha: null }))
     // Destructive publication uses a manual review, never automatic merging.
-    const result = await store.commit(state, files, "Withdraw " + plan.source.path)
+    const result = await store.commit(state, files, "Withdraw " + plan.source.path, {
+      validateTree: (after) => assertDeletion(state, after, files.map((file) => file.path)),
+    })
     const commit = await publicApi(gitRoot + "/git/commits/" + safeSha(result.sha))
     if (
       commit.parents?.length !== 1 ||
@@ -262,6 +271,11 @@ export function privateWithdrawal({
   }
 
   return { prepare, withdraw }
+}
+
+async function requireStrictRules(api) {
+  const rules = await api(gitRoot + "/rules/branches/v4?per_page=100")
+  if (!protectedPublication(rules)) fail("운영 브랜치의 필수 CI 및 보호 규칙을 확인하세요.")
 }
 
 function assertDeletion(before, after, paths) {
@@ -308,5 +322,9 @@ export async function withdrawnRoutes(api, input) {
   assertDeletion(before, after, paths)
   const current = await store.snapshot()
   if (paths.some((path) => current.entries.has(path))) stale()
-  return publicRoutes(before.registry, archive).routes
+  const { route, aliases, routes } = publicRoutes(before.registry, archive)
+  const variants = [route, ...aliases].flatMap((address) =>
+    address.endsWith("/") ? [address + "index.html"] : [address + ".html", address + "/"],
+  )
+  return [...new Set([...routes, ...variants])]
 }
