@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto"
+import { posix } from "node:path"
+import { checkAttachment, detectImageExtension } from "../content/attachments.mjs"
 import { CmsError, safeSha } from "./cms-error.mjs"
 import { visit } from "unist-util-visit"
 import { readContentMarkdown } from "../content/frontmatter.mjs"
@@ -196,77 +198,102 @@ export async function verifyPublicArchive(store, archive, receipt) {
   return actual
 }
 
-const imageFile = /\.(png|jpe?g|gif|webp)$/i
+const draftId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+const editableFields = new Set([
+  "description",
+  "type",
+  "status",
+  "created",
+  "published",
+  "listing",
+  "aliases",
+  "series",
+  "seriesOrder",
+  "references",
+  "order",
+])
 
-// Convert the archived public Markdown into an editable private draft. Image
-// references are rewritten by AST source offsets, never by broad string replace.
+// The immutable archive preserves the complete original. Only supported,
+// referenced images and editable metadata are copied to the independent draft.
 export function archivedNoteToPrivateDraft(archive, privateId, now = Date.now()) {
+  archiveFiles(archive)
   const source = identity(archive.source)
-  if (
-    typeof privateId !== "string" ||
-    !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(privateId) ||
-    !Number.isSafeInteger(now)
-  )
-    invalid()
+  if (!draftId.test(privateId ?? "") || !Number.isSafeInteger(now)) invalid()
   const original = archive.files.find((file) => file.path === source.path)
-  if (!original || original.sha !== source.revision || gitHash(original.bytes) !== original.sha)
-    invalid()
   const { data, content: body } = readContentMarkdown(original.bytes)
-  const prefix = ownedPrefix(source.path)
-  const media = archive.files.filter((file) => file.path !== source.path)
-  const mapping = new Map()
-  const images = []
-  for (const file of media) {
-    if (!validAsset(file.path, prefix) || !imageFile.test(file.path)) invalid()
-    const bytes = file.bytes
-    const ext = file.path.split(".").at(-1).toLowerCase().replace("jpeg", "jpg")
-    const sha256 = digest(bytes)
-    const name = sha256.slice(0, 32) + "." + ext
-    const relative = "./media/" + name
-    if (mapping.has(file.path) || images.some((image) => image.name === name)) invalid()
-    mapping.set(file.path, relative)
-    images.push({ name, relative, bytes: bytes.toString("base64") })
-  }
-  const tree = parser.parse(body)
+  const media = new Map(archive.files.map((file) => [file.path, file]))
+  media.delete(source.path)
+  const images = new Map()
   const edits = []
+  const tree = parser.parse(body)
+  const identifiers = new Set()
+  visit(tree, "imageReference", (node) => identifiers.add(node.identifier))
   visit(tree, (node) => {
-    if (node.type !== "image" && node.type !== "definition") return
     if (typeof node.url !== "string") return
+    const image =
+      node.type === "image" || (node.type === "definition" && identifiers.has(node.identifier))
+    const url = node.url
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(url)) {
+      // Remote images are not fetched by the private editor.
+      if (image) invalid()
+      return
+    }
     let decoded
     try {
-      decoded = decodeURIComponent(node.url.split(/[?#]/, 1)[0])
+      decoded = decodeURIComponent(url.split(/[?#]/, 1)[0])
     } catch {
       invalid()
     }
-    if (!decoded.includes("/media/")) return
-    const absolute = decoded.startsWith("/")
-      ? decoded.replace(/^\//, "")
-      : (source.path.slice(0, source.path.lastIndexOf("/") + 1) + decoded).replace(/^\.\//, "")
-    const asset = mapping.get(absolute)
-    if (!asset || !Number.isInteger(node.position?.start?.offset)) invalid()
-    const sourceText = body.slice(node.position.start.offset, node.position.end.offset)
-    const offset = sourceText.indexOf(node.url)
-    if (offset < 0 || sourceText.indexOf(node.url, offset + node.url.length) !== -1) invalid()
-    edits.push({ start: node.position.start.offset + offset, end: node.position.start.offset + offset + node.url.length, url: asset })
+    const absolute = decoded.startsWith("/content/")
+      ? decoded.slice(1)
+      : posix.normalize(posix.join(posix.dirname(source.path), decoded))
+    const file = media.get(absolute)
+    if (!file) {
+      if (image) invalid()
+      return
+    }
+    // Do not silently drop a linked binary, query or fragment.
+    if (!image || /[?#]/.test(url)) invalid()
+    let ext
+    try {
+      ext = detectImageExtension(file.bytes)
+      checkAttachment(file.path, file.bytes)
+    } catch {
+      invalid()
+    }
+    if (file.size > 2_000_000) invalid()
+    const name = file.sha256.slice(0, 32) + "." + ext
+    const existing = images.get(name)
+    if (existing && !existing.equals(file.bytes)) invalid()
+    images.set(name, file.bytes)
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (!Number.isInteger(start) || !Number.isInteger(end)) invalid()
+    const sourceText = body.slice(start, end)
+    const offset = sourceText.indexOf(url)
+    if (offset < 0 || sourceText.indexOf(url, offset + url.length) !== -1) invalid()
+    edits.push({ start: start + offset, end: start + offset + url.length, url: "./media/" + name })
   })
-  const markdown = body
-  let converted = markdown
+  const total = [...images.values()].reduce((sum, bytes) => sum + bytes.length, 0)
+  if (images.size > 12 || total > 2_900_000) invalid()
+  let markdown = body
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
-    converted = converted.slice(0, edit.start) + edit.url + converted.slice(edit.end)
+    markdown = markdown.slice(0, edit.start) + edit.url + markdown.slice(edit.end)
   }
-  const reserved = new Set(["title", "tags", "draft", "category", "subcategory", "slug", "visibility"])
-  const metadata = Object.fromEntries(Object.entries(data).filter(([key]) => !reserved.has(key)))
+  const metadata = Object.fromEntries(
+    Object.entries(data).filter(([key]) => editableFields.has(key)),
+  )
   return {
     privateId,
     visibility: "private",
-    title: data.title,
+    title: data.title ?? posix.basename(source.path, ".md"),
     category: "",
     subcategory: "",
     slug: "",
     tags: Array.isArray(data.tags) ? data.tags : [],
     metadata,
-    markdown: converted,
-    images: images.map((image) => image.bytes),
+    markdown,
+    images: [...images.values()].map((bytes) => bytes.toString("base64")),
     privateRevision: null,
     archivedFrom: source,
     archivedAt: now,
