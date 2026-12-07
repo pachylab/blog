@@ -292,13 +292,21 @@ export function startEditor(api, { demo = false } = {}) {
     button.hidden = demo || !production || !isPrivate() || !privateId || !privateRevision
     button.disabled = !privateReady || dirty || Boolean(currentPath || pendingReview)
     button.title = dirty ? "수정한 내용을 먼저 비공개 저장하세요." : ""
+    const withdraw = field("private-withdraw-review")
+    if (!withdraw) return
+    withdraw.hidden =
+      demo || !production || isPrivate() || !currentPath || !revision ||
+      openedNote?.editable === false || currentPath.endsWith("/index.md") ||
+      currentPath === "content/about.md"
+    withdraw.disabled = !privateReady || dirty || Boolean(pendingReview)
+    withdraw.title = dirty ? "저장하지 않은 공개 글의 변경 사항을 먼저 정리하세요." : ""
   }
 
   function visibilityChanged() {
     const local = isPrivate()
     const blocked = conversionBlocked()
     field("visibility-help").textContent = blocked
-      ? "공개·비공개 전환 기능은 아직 사용할 수 없습니다. 원문은 변경되지 않습니다."
+      ? "공개 범위를 직접 변경하지 말고 별도의 전환 검토 버튼을 사용하세요."
       : local
         ? production
           ? privateReady
@@ -986,7 +994,7 @@ export function startEditor(api, { demo = false } = {}) {
   }
 
   function settlePublication(item, info) {
-    if (item.intent === "private-publish") return
+    if (["private-publish", "withdraw"].includes(item.intent)) return
     const next = reconcileReview(
       {
         ...payload(),
@@ -1023,7 +1031,8 @@ export function startEditor(api, { demo = false } = {}) {
     try {
       const info = await api("status", { query: item })
       if (item !== lastPublication) return
-      mergedReceipt = info.deployedSha && item.intent !== "unpublish" ? item : null
+      mergedReceipt =
+        info.deployedSha && !["unpublish", "withdraw"].includes(item.intent) ? item : null
       field("open-published-edit").hidden = !mergedReceipt
       if (!working || settle) settlePublication(item, info)
       field("publish-sha").textContent = info.deployedSha
@@ -1045,7 +1054,7 @@ export function startEditor(api, { demo = false } = {}) {
       }
       field("publish-status").textContent =
         ((failure && "GitHub에 저장했습니다. " + failure) ||
-          (item.intent === "unpublish" && withdrawalStage[info.state]) ||
+          (["unpublish", "withdraw"].includes(item.intent) && withdrawalStage[info.state]) ||
           (info.state === "review" && autoMergeHelp[item.autoMerge]) ||
           (production && productionStage[info.state]) ||
           stage[info.state] ||
@@ -1078,6 +1087,79 @@ export function startEditor(api, { demo = false } = {}) {
           "GitHub에 저장한 커밋의 발행 상태를 조회하지 못했습니다. " + error.message
       }
     }
+  }
+
+  async function withdrawPublic() {
+    if (
+      !production ||
+      !privateReady ||
+      isPrivate() ||
+      !currentPath ||
+      !revision ||
+      dirty ||
+      pendingReview ||
+      openedNote?.editable === false
+    )
+      throw new Error("저장된 공개 글을 열고 변경 사항을 먼저 정리하세요.")
+    const selection = { path: currentPath, revision }
+    const plan = await api("private-prepare-withdrawal", { data: selection })
+    if (
+      plan.source?.path !== selection.path ||
+      plan.source?.revision !== selection.revision ||
+      typeof plan.approval !== "string" ||
+      !Array.isArray(plan.files) ||
+      !Array.isArray(plan.routes) ||
+      !Number.isSafeInteger(plan.expiresAt)
+    )
+      throw new Error("삭제 계획이 선택한 공개 글과 일치하지 않습니다.")
+    if (
+      !confirm(
+        "공개 → 비공개 전환 검토\n\n" +
+          "비공개 전용 저장소에 원문을 백업하고 편집용 초안을 저장합니다. " +
+          "아래 파일의 삭제 PR을 만들며, 병합 및 배포 전에는 공개 상태입니다. " +
+          "기존 공개 Git 이력과 외부 복사본은 남을 수 있습니다.\n\n" +
+          plan.files.map((file) => file.path).join("\n") +
+          "\n\n기존 공개 주소:\n" +
+          plan.routes.join("\n") +
+          "\n\n백업 및 삭제 검토 요청을 승인하시겠습니까?",
+      )
+    )
+      return
+    if (
+      currentPath !== selection.path ||
+      revision !== selection.revision ||
+      dirty ||
+      Date.now() >= plan.expiresAt
+    )
+      throw new Error("공개 글 또는 승인 상태가 변경되었습니다. 다시 검토하세요.")
+    const result = await api("private-withdraw", {
+      data: { ...selection, approval: plan.approval, confirmWithdrawal: true },
+    })
+    // Only public receipt fields may reach the public status endpoint.
+    lastPublication = {
+      sha: result.sha,
+      path: result.path,
+      revision: result.revision,
+      route: result.route,
+      review: result.review,
+      reviewRef: result.reviewRef,
+      intent: "withdraw",
+      autoMerge: "manual",
+    }
+    try {
+      sessionStorage.setItem(publicationKey, JSON.stringify(lastPublication))
+    } catch {
+      // The public review remains in GitHub.
+    }
+    mergedReceipt = null
+    field("open-published-edit").hidden = true
+    say("비공개 원본을 저장했습니다. 공개 원문 삭제 PR의 검토와 병합이 필요합니다.")
+    void checkPublication()
+    await refreshPrivate()
+    const archived = await api("private-note", { query: { id: result.privateId } })
+    populate(archived)
+    showPanel("writing")
+    await refreshNotes()
   }
 
   async function publishPrivate() {
@@ -1560,6 +1642,7 @@ export function startEditor(api, { demo = false } = {}) {
     say("저장 기준을 최신 버전으로 변경했습니다. 검토 후 다시 저장하세요.")
   })
   field("private-publish-review")?.addEventListener("click", () => void run(publishPrivate))
+  field("private-withdraw-review")?.addEventListener("click", () => void run(withdrawPublic))
   field("check-publication").addEventListener("click", () => void checkPublication())
   form.addEventListener("submit", (event) => {
     event.preventDefault()
