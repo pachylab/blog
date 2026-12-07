@@ -24,7 +24,11 @@ export function createGitContentStore(api, target, root = gitRoot) {
   }
   async function snapshot() {
     const reference = await api(root + "/git/ref/heads/" + target.branch)
-    const head = safeSha(reference.object?.sha)
+    return snapshotAt(reference.object?.sha)
+  }
+
+  async function snapshotAt(revision) {
+    const head = safeSha(revision)
     const commit = await api(root + "/git/commits/" + head)
     const tree = safeSha(commit.tree?.sha)
     const { tree: entries, truncated } = await api(root + "/git/trees/" + tree + "?recursive=1")
@@ -82,5 +86,5 @@ export function createGitContentStore(api, target, root = gitRoot) {
     return { sha }
   }
 
-  return { snapshot, readBlob, readBlobBytes, createBlob, ensureWritable, commit }
+  return { snapshot, snapshotAt, readBlob, readBlobBytes, createBlob, ensureWritable, commit }
 }
