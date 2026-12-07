@@ -255,8 +255,13 @@ test("conversion rewrites relative and reference image destinations without chan
   const local = "./media/example/nested/legacy.gif"
   const raw = Buffer.from(
     "---\ntitle: Example\ncontentId: old-id\ncategoryId: physical-ai\n---\n" +
-      "![inline](" + local + ")\n\n![reference][image]\n\n[image]: " + local +
-      "\n\n~~~md\n![example](" + local + ")\n~~~\n",
+      "![inline](" +
+      local +
+      ")\n\n![reference][image]\n\n[image]: " +
+      local +
+      "\n\n~~~md\n![example](" +
+      local +
+      ")\n~~~\n",
   )
   f.source.put(path, raw)
   f.source.put(image, gif)
