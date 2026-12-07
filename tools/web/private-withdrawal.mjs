@@ -234,7 +234,12 @@ export function privateWithdrawal({
     const files = plan.files.map(({ path }) => ({ path, mode: "100644", type: "blob", sha: null }))
     // Destructive publication uses a manual review, never automatic merging.
     const result = await store.commit(state, files, "Withdraw " + plan.source.path, {
-      validateTree: (after) => assertDeletion(state, after, files.map((file) => file.path)),
+      validateTree: (after) =>
+        assertDeletion(
+          state,
+          after,
+          files.map((file) => file.path),
+        ),
     })
     const commit = await publicApi(gitRoot + "/git/commits/" + safeSha(result.sha))
     if (
