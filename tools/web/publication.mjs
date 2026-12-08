@@ -35,6 +35,35 @@ function indexKey(value) {
     .replace(/\/index$/, "")
 }
 
+// Vercel cleanUrls may redirect a deleted .html or slash variant before
+// returning its final 404. Follow only bounded, same-document normalization.
+async function removedRoute(origin, route, sha, request, options) {
+  let url = new URL(route, origin)
+  const key = indexKey(url.pathname)
+  const seen = new Set()
+  for (let step = 0; step <= 5; step++) {
+    if (
+      url.origin !== origin ||
+      url.username ||
+      url.password ||
+      !url.pathname.startsWith("/blog/") ||
+      indexKey(url.pathname) !== key
+    )
+      return false
+    url.hash = ""
+    url.searchParams.set("revision", sha)
+    if (seen.has(url.href)) return false
+    seen.add(url.href)
+    const page = await request(url.href, { ...options, method: "HEAD", redirect: "manual" })
+    if ([404, 410].includes(page.status)) return true
+    if (![301, 302, 303, 307, 308].includes(page.status)) return false
+    const location = page.headers.get("location")
+    if (!location) return false
+    url = new URL(location, url)
+  }
+  return false
+}
+
 async function missingFromIndexes(origin, routes, request, options) {
   const keys = new Set(routes.map(indexKey))
   const resources = ["/blog/static/contentIndex.json", "/blog/sitemap.xml", "/blog/index.xml"]
@@ -78,15 +107,12 @@ export async function verifyUnpublished(target, sha, routes, request = fetch, in
         const marker = await request(origin + "/blog/build-version.json?revision=" + sha, options)
         if (!marker.ok || (await marker.json()).revision !== sha) return false
         const pages = await Promise.all(
-          routes.map((route) => {
-            const url = new URL(route, origin)
-            if (url.origin !== origin) throw new Error("Invalid public route")
-            url.searchParams.set("revision", sha)
-            return request(url.href, { ...options, method: "HEAD" })
-          }),
+          routes.map((route) => removedRoute(origin, route, sha, request, options)),
         )
-        if (!pages.every((page) => [404, 410].includes(page.status))) return false
-        return !indexes || (await missingFromIndexes(origin, routes, request, options))
+        if (!pages.every(Boolean)) return false
+        if (indexes && !(await missingFromIndexes(origin, routes, request, options))) return false
+        const confirmed = await request(origin + "/blog/build-version.json?revision=" + sha, options)
+        return confirmed.ok && (await confirmed.json()).revision === sha
       }),
     )
     return verified.every(Boolean)
@@ -132,8 +158,25 @@ async function productionState(api, target, run, sha, path, request, resolveRout
     const pages = latest.find((job) => job.name === "deploy-pages")
     if (pages?.conclusion && pages.conclusion !== "success") return { state: "deploymentFailed" }
     if (pages?.conclusion !== "success") return { state: "deploying" }
+    if (withdrawing === "withdraw") {
+      // A later release can preserve a withdrawal. Require the original merge
+      // to be an ancestor, the source to remain absent, and the exact current
+      // release and its indexes to pass on every public host.
+      const currentRef = gitRoot + "/git/ref/heads/" + target.branch
+      const live = safeSha((await api(currentRef)).object?.sha)
+      if (live !== sha) {
+        const comparison = await api(gitRoot + "/compare/" + sha + "..." + live + "?per_page=1")
+        if (comparison.status !== "ahead" || comparison.merge_base_commit?.sha !== sha)
+          return { state: "superseded" }
+      }
+      const routes = await resolveRoute(path)
+      const hidden = await verifyUnpublished(target, live, routes, request, true)
+      const unchanged = (await api(currentRef)).object?.sha === live
+      if (hidden && unchanged) return { state: "unpublished", deployedSha: live }
+      return { state: await pendingState(api, target, sha, "deploying") }
+    }
     const routes = await resolveRoute(path)
-    const hidden = await verifyUnpublished(target, sha, routes, request, withdrawing === "withdraw")
+    const hidden = await verifyUnpublished(target, sha, routes, request)
     return { state: hidden ? "unpublished" : await pendingState(api, target, sha, "deploying") }
   }
   return (
