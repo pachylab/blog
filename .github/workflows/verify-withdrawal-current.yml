@@ -1,0 +1,82 @@
+name: Verify deployed CMS withdrawal status
+
+on:
+  push:
+    branches:
+      - codex/verify-private-withdrawal-565a804
+    paths:
+      - .github/workflows/verify-withdrawal-current.yml
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+jobs:
+  verify-status:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: dcd8a4f0709e3c6729325349f599dabd24706251
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.16.0
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Execute the deployed withdrawal status implementation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --import tsx --input-type=module <<'JS'
+          import assert from "node:assert/strict"
+          import { github } from "./tools/web/content.mjs"
+          import { publication } from "./tools/web/publication.mjs"
+          import { withdrawnRoutes } from "./tools/web/private-withdrawal.mjs"
+          import { productionTarget, pagesOrigin } from "./tools/web/targets.mjs"
+
+          const expected = "dcd8a4f0709e3c6729325349f599dabd24706251"
+          const input = {
+            sha: "54905d0a0b7d57cf1728fa858fe4e80710dffbf7",
+            path: "content/physical-ai/cms-private-test-20261208.md",
+            revision: "425197d50bf0eb27a408ecc651eeacd859b38e2f",
+            review: "18",
+            reviewRef: "codex/publish/44f8f495f76da4b9eaf97b04e285f97cc6a421040bd174e472714752eccea887",
+            intent: "withdraw",
+          }
+          const git = github(process.env.GH_TOKEN)
+          const api = (path, method = "GET") => {
+            assert.equal(method, "GET")
+            assert.ok(path.startsWith("/repos/pachylab/blog/"))
+            return git(path)
+          }
+          const origins = new Set([
+            productionTarget.blogOrigin,
+            productionTarget.legacyAdminOrigin,
+            pagesOrigin,
+          ])
+          const request = async (value, options) => {
+            const url = new URL(value)
+            assert.ok(origins.has(url.origin))
+            assert.ok(url.pathname.startsWith("/blog/"))
+            const result = await fetch(url, options)
+            console.log(options.method ?? "GET", url.origin + url.pathname, result.status)
+            return result
+          }
+          const result = await publication(
+            api,
+            input,
+            productionTarget,
+            request,
+            () => withdrawnRoutes(api, input),
+          )
+          console.log(JSON.stringify({
+            state: result.state,
+            deployedSha: result.deployedSha,
+            reviewHeadSha: result.reviewHeadSha,
+          }))
+          assert.equal(result.state, "unpublished")
+          assert.equal(result.deployedSha, expected)
+          assert.equal(result.reviewHeadSha, input.sha)
+          JS
