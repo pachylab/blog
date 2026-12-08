@@ -111,7 +111,10 @@ export async function verifyUnpublished(target, sha, routes, request = fetch, in
         )
         if (!pages.every(Boolean)) return false
         if (indexes && !(await missingFromIndexes(origin, routes, request, options))) return false
-        const confirmed = await request(origin + "/blog/build-version.json?revision=" + sha, options)
+        const confirmed = await request(
+          origin + "/blog/build-version.json?revision=" + sha,
+          options,
+        )
         return confirmed.ok && (await confirmed.json()).revision === sha
       }),
     )
