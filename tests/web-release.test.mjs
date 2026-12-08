@@ -423,7 +423,13 @@ test("withdrawal status verifies a later descendant release and rejects restored
     if (path.startsWith(gitRoot + "/actions/workflows/deploy.yaml/runs?"))
       return {
         workflow_runs: [
-          { id: 21, head_sha: merged, head_branch: "v4", status: "completed", conclusion: "success" },
+          {
+            id: 21,
+            head_sha: merged,
+            head_branch: "v4",
+            status: "completed",
+            conclusion: "success",
+          },
         ],
       }
     if (path.startsWith(gitRoot + "/actions/runs/21/jobs?"))
