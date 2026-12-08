@@ -46,7 +46,9 @@ export function createPrivateAuth({ env = process.env, request = fetch, now = Da
     if (env.PACHYLAB_PRIVATE_AUTH_ENABLED !== "true") {
       if (req.method === "GET" && action === "session")
         return respond(res, 200, { enabled: false, authorized: false })
-      return respond(res, 403, { error: "비공개 저장소 기능이 운영 환경에서 비활성화되어 있습니다." })
+      return respond(res, 403, {
+        error: "비공개 저장소 기능이 운영 환경에서 비활성화되어 있습니다.",
+      })
     }
     const config = readPrivateConfig(env, req, time)
     if (!config)
