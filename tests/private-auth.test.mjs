@@ -216,7 +216,7 @@ test("private auth endpoint is disabled without parent and rejects cross-origin 
   const handler = createPrivateAuth({ env, request: f.request, now: () => now })
   const denied = response()
   await handler(req("", { url: "/api/private-auth?action=login" }), denied)
-  assert.equal(denied.status, 403)
+  assert.equal(denied.status, 401)
   assert.equal(f.calls.length, 0)
   const parent = await f.parent()
   const result = response()
@@ -318,4 +318,32 @@ test("admin rejects private requests after repository visibility changes", async
   const status = response()
   await handler(req(cookies, { url: "/api/admin?action=session" }), status)
   assert.equal(JSON.parse(status.body).authorized, true)
+})
+
+test("authenticated administrator can distinguish disabled and invalid private configuration", async () => {
+  const f = fixture()
+  const parent = await f.parent()
+  f.calls.length = 0
+  const disabled = createPrivateAuth({
+    env: { ...env, PACHYLAB_PRIVATE_AUTH_ENABLED: "false" },
+    request: f.request,
+    now: () => now,
+  })
+  const status = response()
+  await disabled(req(parent, { url: "/api/private-auth?action=session" }), status)
+  assert.equal(status.status, 200)
+  assert.deepEqual(JSON.parse(status.body), { enabled: false, authorized: false })
+  assert.equal(status.headers["Cache-Control"], "no-store")
+  const login = response()
+  await disabled(req(parent, { url: "/api/private-auth?action=login" }), login)
+  assert.equal(login.status, 403)
+  const invalid = createPrivateAuth({
+    env: { ...env, PACHYLAB_PRIVATE_REPOSITORY_ID: "" },
+    request: f.request,
+    now: () => now,
+  })
+  const broken = response()
+  await invalid(req(parent, { url: "/api/private-auth?action=session" }), broken)
+  assert.equal(broken.status, 503)
+  assert.equal(f.calls.length, 0)
 })
