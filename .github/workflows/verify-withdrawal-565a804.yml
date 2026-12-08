@@ -1,0 +1,117 @@
+name: Verify withdrawn CMS test article
+
+on:
+  push:
+    branches:
+      - codex/verify-private-withdrawal-565a804
+    paths:
+      - .github/workflows/verify-withdrawal-565a804.yml
+
+permissions: {}
+
+jobs:
+  verify-withdrawal:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify public routes and generated indexes
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures
+          import json
+          import unicodedata
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          REVISION = "565a804eb84715efdb89f4fd17054a72e204298f"
+          HOSTS = (
+              "https://blog.pachylab.com",
+              "https://pachylab-blog-preview.vercel.app",
+              "https://pachylab.github.io",
+          )
+          ROUTE = "/blog/physical-ai/cms-private-test-20261208"
+          ROUTES = (ROUTE, ROUTE + ".html", ROUTE + "/")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def request(origin, path, method="GET"):
+              separator = "&" if "?" in path else "?"
+              url = origin + path + separator + "revision=" + REVISION
+              req = urllib.request.Request(url, method=method, headers={
+                  "Cache-Control": "no-cache",
+                  "User-Agent": "Pachylab CMS withdrawal verification",
+              })
+              try:
+                  with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as res:
+                      data = res.read(8_000_001)
+                      if len(data) > 8_000_000:
+                          raise ValueError("Response limit exceeded")
+                      return res.status, data
+              except urllib.error.HTTPError as err:
+                  return err.code, b""
+
+          def key(value):
+              value = unicodedata.normalize("NFC", urllib.parse.unquote(value)).lower().strip("/")
+              if value.startswith("blog/"):
+                  value = value[5:]
+              for suffix in (".md", ".html"):
+                  if value.endswith(suffix):
+                      value = value[:-len(suffix)]
+              if value.endswith("/index"):
+                  value = value[:-6]
+              return value
+
+          def require(ok, label):
+              if not ok:
+                  raise ValueError(label)
+
+          def verify(origin):
+              results = []
+              try:
+                  status, marker = request(origin, "/blog/build-version.json")
+                  require(status == 200 and json.loads(marker)["revision"] == REVISION, "revision mismatch")
+                  results.append("revision PASS")
+                  for route in ROUTES:
+                      status, _ = request(origin, route, "HEAD")
+                      results.append("HEAD " + route + ": " + str(status))
+                      require(status in (404, 410), "withdrawn route remains accessible")
+                  status, data = request(origin, "/blog/static/contentIndex.json")
+                  require(status == 200, "content index HTTP error")
+                  index = json.loads(data)
+                  require(isinstance(index, dict) and bool(index), "invalid content index")
+                  target = key(ROUTE)
+                  require(all(key(slug) != target and
+                              all(key(link) != target for link in item.get("links", []))
+                              for slug, item in index.items()), "content index or graph link remains")
+                  results.append("search and graph PASS")
+                  for path, expected in (("/blog/sitemap.xml", "urlset"), ("/blog/index.xml", "rss")):
+                      status, data = request(origin, path)
+                      require(status == 200, "XML index HTTP error")
+                      root = ET.fromstring(data)
+                      require(root.tag.rsplit("}", 1)[-1] == expected, "unexpected XML root")
+                      links = [element.text.strip() for element in root.iter()
+                               if element.tag.rsplit("}", 1)[-1] in ("loc", "link", "guid")
+                               and element.text and element.text.strip().startswith(("https://", "http://"))]
+                      require(bool(links), "empty XML link index")
+                      require(all(key(urllib.parse.urlsplit(link).path) != target
+                                  for link in links), "withdrawn link remains in XML")
+                      results.append(path + " PASS")
+                  return origin, True, results
+              except Exception as err:
+                  results.append("FAIL: " + type(err).__name__ + ": " + str(err))
+                  return origin, False, results
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+              results = list(executor.map(verify, HOSTS))
+          for origin, ok, lines in results:
+              print(origin, "PASS" if ok else "FAIL")
+              for line in lines:
+                  print("  " + line)
+          if not all(ok for _, ok, _ in results):
+              raise SystemExit(1)
+          PY
