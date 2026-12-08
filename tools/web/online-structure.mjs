@@ -285,7 +285,33 @@ function incomingLinkTargets(content) {
   return targets
 }
 
-async function noIncomingLinks(store, state, path, route, aliases) {
+function conservativeKeys(value) {
+  let decoded = value
+  try {
+    decoded = decodeURIComponent(value)
+  } catch {
+    // Preserve legacy literal paths.
+  }
+  const normal = posix
+    .normalize(decoded)
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/^\/+/, "")
+    .replace(/\.(?:md|html)$/, "")
+    .replace(/\/$/, "")
+  return [normal, normal.replace(/^(?:blog|content)\//, ""), posix.basename(normal)]
+}
+
+export async function inspectIncomingLinks(
+  store,
+  state,
+  path,
+  route,
+  aliases,
+  report,
+  protectedPaths = [],
+  protectedRoutes = [],
+) {
   const knownRoutes = [route, ...aliases].map(linkKey)
   const fileKeys = [
     path,
@@ -297,6 +323,7 @@ async function noIncomingLinks(store, state, path, route, aliases) {
     previewTarget.blogOrigin,
     productionTarget.blogOrigin,
     productionTarget.adminOrigin,
+    productionTarget.legacyAdminOrigin,
     pagesOrigin,
   ]
   const ownedSlug = posix.basename(path, ".md")
@@ -307,11 +334,25 @@ async function noIncomingLinks(store, state, path, route, aliases) {
       linkKey(new URL("./media/" + encodeURIComponent(ownedSlug), origins[1] + address).pathname) +
       "/",
   )
-  for (const other of listEditablePaths(state.entries)) {
+  const strict = protectedPaths.length > 0
+  const targets = new Set([...protectedPaths, ...protectedRoutes].flatMap(conservativeKeys))
+  const candidates = strict
+    ? [...state.entries.values()].filter((entry) => {
+        const source = sourceForFile(state.registry, entry.path)
+        return entry.path.endsWith(".md") && source?.enabled && source.publish
+      })
+    : listEditablePaths(state.entries)
+  for (const other of candidates) {
     if (other.path === path) continue
+    if (!isRegularFile(other))
+      throw new CmsError(409, "참조를 확인할 수 없는 문서가 있습니다. " + other.path)
     const { content, data } = await readNote(store, other, { includeDrafts: true })
     const base = new URL(publicNoteUrl(state.registry, other.path, data), origins[1])
-    for (const link of incomingLinkTargets(content)) {
+    const links = incomingLinkTargets(content)
+    if (strict && Array.isArray(data.references)) {
+      links.push(...data.references.filter((value) => typeof value === "string"))
+    }
+    for (const link of links) {
       const plain = link.split(/[?#]/, 1)[0]
       const reference = linkKey(plain)
       const isLocalPath = !/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(link)
@@ -324,29 +365,40 @@ async function noIncomingLinks(store, state, path, route, aliases) {
       const resolved = URL.canParse(link, base) ? new URL(link, base) : null
       const localRoute =
         resolved && origins.includes(resolved.origin) ? linkKey(resolved.pathname) : null
+      if (strict && (isLocalPath || localRoute)) {
+        const variants = [
+          ...(isLocalPath ? [plain, ...relativePaths] : []),
+          ...(localRoute ? [localRoute] : []),
+        ]
+        if (variants.flatMap(conservativeKeys).some((key) => targets.has(key))) {
+          report({ kind: "reference", path: other.path, link })
+          continue
+        }
+      }
       if (
         relativePaths.some((candidate) => candidate.startsWith(ownedPhysical)) ||
         (localRoute && ownedMounted.some((prefix) => localRoute.startsWith(prefix)))
       ) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글의 첨부를 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "media", path: other.path, link })
       }
       if ((isLocalPath && fileKeys.includes(reference)) || relativePaths.includes(linkKey(path))) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "note", path: other.path, link })
       }
       if (localRoute && knownRoutes.includes(localRoute)) {
-        throw new CmsError(
-          409,
-          "다른 문서에서 이 글을 참조하고 있어 삭제할 수 없습니다. " + other.path,
-        )
+        report({ kind: "note", path: other.path, link })
       }
     }
   }
+}
+
+async function noIncomingLinks(store, state, path, route, aliases) {
+  await inspectIncomingLinks(store, state, path, route, aliases, (conflict) => {
+    const subject = conflict.kind === "media" ? "이 글의 첨부를" : "이 글을"
+    throw new CmsError(
+      409,
+      "다른 문서에서 " + subject + " 참조하고 있어 삭제할 수 없습니다. " + conflict.path,
+    )
+  })
 }
 
 export async function changeDocument(api, input, target, operation) {
