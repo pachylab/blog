@@ -51,9 +51,35 @@ jobs:
                       data = res.read(8_000_001)
                       if len(data) > 8_000_000:
                           raise ValueError("Response limit exceeded")
-                      return res.status, data
+                      return res.status, data, res.headers
               except urllib.error.HTTPError as err:
-                  return err.code, b""
+                  return err.code, b"", err.headers
+
+          def final_head_status(origin, path):
+              url = origin + path + "?revision=" + REVISION
+              for _ in range(6):
+                  req = urllib.request.Request(url, method="HEAD", headers={
+                      "Cache-Control": "no-cache",
+                      "User-Agent": "Pachylab CMS withdrawal verification",
+                  })
+                  try:
+                      with urllib.request.build_opener(NoRedirect()).open(req, timeout=15) as res:
+                          status, headers = res.status, res.headers
+                  except urllib.error.HTTPError as err:
+                      status, headers = err.code, err.headers
+                  if status not in (301, 302, 303, 307, 308):
+                      return status
+                  location = headers.get("Location")
+                  require(bool(location), "redirect without Location")
+                  target = urllib.parse.urljoin(url, location)
+                  parsed = urllib.parse.urlsplit(target)
+                  require(parsed.scheme == "https" and parsed.netloc == urllib.parse.urlsplit(origin).netloc,
+                          "cross-origin redirect blocked")
+                  query = urllib.parse.parse_qs(parsed.query)
+                  if "revision" not in query:
+                      parsed = parsed._replace(query=urllib.parse.urlencode({"revision": REVISION}))
+                  url = urllib.parse.urlunsplit(parsed)
+              raise ValueError("too many redirects while checking withdrawn route")
 
           def key(value):
               value = unicodedata.normalize("NFC", urllib.parse.unquote(value)).lower().strip("/")
@@ -73,14 +99,14 @@ jobs:
           def verify(origin):
               results = []
               try:
-                  status, marker = request(origin, "/blog/build-version.json")
+                  status, marker, _ = request(origin, "/blog/build-version.json")
                   require(status == 200 and json.loads(marker)["revision"] == REVISION, "revision mismatch")
                   results.append("revision PASS")
                   for route in ROUTES:
-                      status, _ = request(origin, route, "HEAD")
+                      status = final_head_status(origin, route)
                       results.append("HEAD " + route + ": " + str(status))
                       require(status in (404, 410), "withdrawn route remains accessible")
-                  status, data = request(origin, "/blog/static/contentIndex.json")
+                  status, data, _ = request(origin, "/blog/static/contentIndex.json")
                   require(status == 200, "content index HTTP error")
                   index = json.loads(data)
                   require(isinstance(index, dict) and bool(index), "invalid content index")
@@ -90,7 +116,7 @@ jobs:
                               for slug, item in index.items()), "content index or graph link remains")
                   results.append("search and graph PASS")
                   for path, expected in (("/blog/sitemap.xml", "urlset"), ("/blog/index.xml", "rss")):
-                      status, data = request(origin, path)
+                      status, data, _ = request(origin, path)
                       require(status == 200, "XML index HTTP error")
                       root = ET.fromstring(data)
                       require(root.tag.rsplit("}", 1)[-1] == expected, "unexpected XML root")
