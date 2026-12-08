@@ -354,3 +354,129 @@ test("withdrawal requires the same deployed SHA and missing routes on all public
   served = newer
   assert.equal(await verifyUnpublished(productionTarget, head, routes, request), false)
 })
+
+test("withdrawal follows only bounded same-document redirects to missing routes", async () => {
+  const route = "/blog/physical-ai/review-note"
+  const routes = [route, route + ".html", route + "/"]
+  let redirect = route
+  let finalStatus = 404
+  let calls = 0
+  const request = async (value, options) => {
+    const url = new URL(value)
+    assert.equal(url.searchParams.get("revision"), head)
+    if (url.pathname.endsWith("build-version.json")) return response({ revision: head })
+    assert.equal(options.method, "HEAD")
+    assert.equal(options.redirect, "manual")
+    calls++
+    if (url.pathname !== route)
+      return new Response(null, { status: 308, headers: { Location: redirect } })
+    return new Response(null, { status: finalStatus })
+  }
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), true)
+  finalStatus = 200
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), false)
+  finalStatus = 410
+  assert.equal(await verifyUnpublished(productionTarget, head, routes, request), true)
+  for (const destination of [
+    "https://untrusted.example" + route,
+    "/blog/other",
+    "/api/admin",
+    route + ".html",
+  ]) {
+    redirect = destination
+    calls = 0
+    assert.equal(await verifyUnpublished(productionTarget, head, routes, request), false)
+    assert.ok(calls <= 30)
+  }
+})
+
+test("withdrawal rechecks the release marker after probing the routes", async () => {
+  const markers = new Map()
+  const request = async (value) => {
+    const url = new URL(value)
+    if (url.pathname.endsWith("build-version.json")) {
+      const count = (markers.get(url.origin) ?? 0) + 1
+      markers.set(url.origin, count)
+      return response({ revision: count === 1 ? head : newer })
+    }
+    return new Response(null, { status: 404 })
+  }
+  assert.equal(
+    await verifyUnpublished(productionTarget, head, ["/blog/physical-ai/review-note"], request),
+    false,
+  )
+})
+
+test("withdrawal status verifies a later descendant release and rejects restored or stale routes", async () => {
+  const route = "/blog/physical-ai/review-note"
+  const input = { sha: proposed, path: file, review: "9", reviewRef, intent: "withdraw" }
+  let live = newer
+  let served = newer
+  let ancestor = true
+  let restored = false
+  let indexed = false
+  let drift = false
+  let reads = 0
+  async function api(path) {
+    if (path === gitRoot + "/pulls/9")
+      return pull(reviewRef, proposed, { state: "closed", merged: true, merge_commit_sha: merged })
+    if (path.startsWith(gitRoot + "/actions/workflows/deploy.yaml/runs?"))
+      return {
+        workflow_runs: [
+          { id: 21, head_sha: merged, head_branch: "v4", status: "completed", conclusion: "success" },
+        ],
+      }
+    if (path.startsWith(gitRoot + "/actions/runs/21/jobs?"))
+      return {
+        jobs: ["release-check", "deploy-production", "deploy-pages"].map((name, id) => ({
+          id,
+          name,
+          status: "completed",
+          conclusion: "success",
+        })),
+      }
+    if (path === ref()) {
+      reads++
+      return { object: { sha: drift && reads > 1 ? head : live } }
+    }
+    if (path === gitRoot + "/compare/" + merged + "..." + live + "?per_page=1")
+      return {
+        status: ancestor ? "ahead" : "diverged",
+        merge_base_commit: { sha: ancestor ? merged : head },
+      }
+    assert.fail(path)
+  }
+  async function request(value) {
+    const url = new URL(value)
+    if (url.pathname.endsWith("build-version.json")) return response({ revision: served })
+    if (url.pathname.endsWith("contentIndex.json"))
+      return response(indexed ? { "physical-ai/review-note": { links: [] } } : { home: {} })
+    if (url.pathname.endsWith("sitemap.xml")) return new Response("<urlset></urlset>")
+    if (url.pathname.endsWith("index.xml")) return new Response("<rss></rss>")
+    assert.equal(url.pathname, route)
+    return new Response(null, { status: restored ? 200 : 404 })
+  }
+  const status = () => publication(api, input, productionTarget, request, async () => [route])
+  const result = await status()
+  assert.equal(result.state, "unpublished")
+  assert.equal(result.deployedSha, newer)
+  ancestor = false
+  assert.equal((await status()).state, "superseded")
+  ancestor = true
+  served = merged
+  assert.equal((await status()).state, "superseded")
+  served = newer
+  restored = true
+  assert.equal((await status()).state, "superseded")
+  restored = false
+  indexed = true
+  assert.equal((await status()).state, "superseded")
+  indexed = false
+  reads = 0
+  drift = true
+  assert.notEqual((await status()).state, "unpublished")
+  drift = false
+  live = merged
+  served = merged
+  assert.equal((await status()).state, "unpublished")
+})
