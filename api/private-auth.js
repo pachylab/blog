@@ -6,6 +6,7 @@ import {
   oauthStart,
   privateOAuthCookie,
   privateSessionCookie,
+  readConfig,
   readPrivateConfig,
   revoke,
 } from "../tools/web/auth.mjs"
@@ -29,10 +30,28 @@ export function createPrivateAuth({ env = process.env, request = fetch, now = Da
     res.setHeader("X-Content-Type-Options", "nosniff")
     res.setHeader("X-Robots-Tag", "noindex, nofollow")
     const time = now()
-    const config = readPrivateConfig(env, req, time)
-    if (!config) return respond(res, 403, { error: "비공개 인증을 사용할 수 없습니다." })
-    const url = new URL(req.url, config.origin)
+    const publicConfig = readConfig(env, req.headers.host)
+    if (
+      !publicConfig ||
+      publicConfig.target.mode !== "production" ||
+      publicConfig.origin !== publicConfig.target.adminOrigin ||
+      req.headers.host !== new URL(publicConfig.origin).host
+    )
+      return respond(res, 403, { error: "공개 관리자 인증 설정 또는 접속 주소를 확인하세요." })
+    if (!authorizedSession(req, publicConfig, time))
+      return respond(res, 401, { error: "공개 관리자 로그인이 만료되었습니다." })
+
+    const url = new URL(req.url, publicConfig.origin)
     const action = url.searchParams.get("action")
+    if (env.PACHYLAB_PRIVATE_AUTH_ENABLED !== "true") {
+      if (req.method === "GET" && action === "session")
+        return respond(res, 200, { enabled: false, authorized: false })
+      return respond(res, 403, { error: "비공개 저장소 기능이 운영 환경에서 비활성화되어 있습니다." })
+    }
+    const config = readPrivateConfig(env, req, time)
+    if (!config)
+      return respond(res, 503, { error: "비공개 GitHub App과 저장소 환경변수 설정을 확인하세요." })
+
     const callback =
       req.method === "GET" &&
       !action &&
